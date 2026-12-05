@@ -15,6 +15,18 @@ class YankRequest:
 
 
 @dataclass
+class UploadRetry:
+    """Resend an already-archived video whose upload failed. No download or conversion."""
+    url: str
+    user_id: str
+    batch_id: Optional[str]
+    reply_context: Any
+    message: str
+    video_path: str
+    attempt: int  # 1-based round of delayed retries
+
+
+@dataclass
 class SignalReplyContext:
     process: Any
     group_id: Optional[str]

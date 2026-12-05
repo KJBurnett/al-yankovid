@@ -81,17 +81,31 @@ def test_handle_video_request_success_path(tmp_env, fake_process, monkeypatch, t
     assert called.get('called', False)
 
 
-def test_handle_video_request_reports_upload_failure(tmp_env, fake_process, monkeypatch, tmp_path, make_signal_req):
-    """When signal-cli keeps rejecting the video, tell chat instead of going quiet."""
+class _FakeTimer:
+    """Stands in for threading.Timer: records the delay and job instead of waiting."""
+    scheduled = []
+
+    def __init__(self, delay, fn, args=()):
+        self.delay, self.fn, self.args = delay, fn, args
+        self.daemon = False
+
+    def start(self):
+        _FakeTimer.scheduled.append(self)
+
+
+def _upload_failure_setup(monkeypatch, tmp_path, fake_process, fail_rounds):
+    """Signal rejects every attachment send for the first fail_rounds rounds."""
     bot = importlib.import_module('bot')
     importlib.reload(bot)
     vh = importlib.import_module('video_handler')
     importlib.reload(vh)
     sig = importlib.import_module('signal_manager')
     monkeypatch.setattr(sig.time, 'sleep', lambda s: None)
+    _FakeTimer.scheduled = []
+    monkeypatch.setattr(bot.threading, 'Timer', _FakeTimer)
+
     v = tmp_path / 'video.mp4'
     v.write_text('x')
-
     monkeypatch.setattr(vh, 'process_video',
                         lambda url, **k: (str(v), 'T', 'D', None, None, 'Instagram', True))
     pers = importlib.import_module('personality')
@@ -99,27 +113,111 @@ def test_handle_video_request_reports_upload_failure(tmp_env, fake_process, monk
     monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
     monkeypatch.setattr(pers, 'get_batch_complete', lambda: 'BATCH_DONE')
     sm = importlib.import_module('stats_manager')
-    archived = []
-    monkeypatch.setattr(sm, 'log_archive', lambda *a, **k: archived.append(a))
+    calls = {'archive': 0, 'failure': 0}
+    monkeypatch.setattr(sm, 'log_archive', lambda *a, **k: calls.__setitem__('archive', calls['archive'] + 1))
+    monkeypatch.setattr(sm, 'log_failure', lambda *a, **k: calls.__setitem__('failure', calls['failure'] + 1))
 
-    fake_process.responder = lambda req: (
-        {'error': {'code': -1, 'message': '[500] Bad response: 500'}}
-        if req['params'].get('attachments') else {'result': {}}
-    )
+    upload_attempts = []
+    def responder(req):
+        if not req['params'].get('attachments'):
+            return {'result': {}}
+        upload_attempts.append(req)
+        rnd = (len(upload_attempts) - 1) // sig.SEND_MAX_ATTEMPTS
+        if rnd < fail_rounds:
+            return {'error': {'code': -1, 'message': '[500] Bad response: 500'}}
+        return {'result': {}}
+    fake_process.responder = responder
 
-    batch_id = 'upload-fail'
+    batch_id = 'b1'
     ctx = SignalReplyContext(process=fake_process, group_id='g', recipient_number='+1',
                              user_id='u', source_id='+1')
     bot.batch_state[batch_id] = {'total': 1, 'results': [], 'reply_context': ctx, 'user_id': 'u'}
+    return bot, sig, calls, upload_attempts, batch_id
+
+
+def _drain_scheduled_retries(bot):
+    """Run scheduled upload retries the way the worker would, including reschedules."""
+    delays = []
+    while _FakeTimer.scheduled:
+        t = _FakeTimer.scheduled.pop(0)
+        assert t.daemon is True
+        delays.append(t.delay)
+        bot.handle_upload_retry(*t.args)
+    return delays
+
+
+def _messages(fake_process):
+    return [json.loads(l)['params']['message'] for l in fake_process.stdin.getvalue().splitlines() if l.strip()]
+
+
+def test_upload_failure_retries_in_background_without_new_yank(tmp_env, fake_process, monkeypatch, tmp_path, make_signal_req):
+    """Issue #30: a rejected upload is retried from the archive; the user isn't asked to Yank again."""
+    bot, sig, calls, uploads, batch_id = _upload_failure_setup(monkeypatch, tmp_path, fake_process, fail_rounds=2)
     req = make_signal_req('http://x.com', group_id='g', user_id='u', source_id='+1', batch_id=batch_id)
     bot.handle_video_request(req)
 
-    payloads = [json.loads(l) for l in fake_process.stdin.getvalue().splitlines() if l.strip()]
-    uploads = [p for p in payloads if p['params'].get('attachments')]
-    assert len(uploads) == sig.SEND_MAX_ATTEMPTS
-    assert any(p['params']['message'] == bot.UPLOAD_FAILED_MESSAGE for p in payloads)
-    assert archived, "archive must still be indexed so a re-Yank only retries the upload"
+    msgs = _messages(fake_process)
+    assert bot.UPLOAD_RETRYING_MESSAGE in msgs
+    assert 'BATCH_DONE' not in fake_process.stdin.getvalue()  # result waits for the retry
+    assert len(_FakeTimer.scheduled) == 1
+
+    delays = _drain_scheduled_retries(bot)
+    assert delays == list(bot.UPLOAD_RETRY_DELAYS_SECONDS[:2])
+    assert len(uploads) == 2 * sig.SEND_MAX_ATTEMPTS + 1  # two failed rounds, then success
+    assert all(u['params']['message'] == uploads[0]['params']['message'] for u in uploads)
+    assert bot.UPLOAD_FAILED_MESSAGE not in _messages(fake_process)
+    assert calls == {'archive': 1, 'failure': 0}
+    assert '\\u2705 http://x.com' in fake_process.stdin.getvalue()  # ✅ JSON-escaped
+
+
+def test_upload_failure_gives_up_and_blames_signal_upload(tmp_env, fake_process, monkeypatch, tmp_path, make_signal_req, caplog):
+    import logging
+    bot, sig, calls, uploads, batch_id = _upload_failure_setup(monkeypatch, tmp_path, fake_process, fail_rounds=99)
+    req = make_signal_req('http://x.com', group_id='g', user_id='u', source_id='+1', batch_id=batch_id)
+    with caplog.at_level(logging.INFO):
+        bot.handle_video_request(req)
+        delays = _drain_scheduled_retries(bot)
+
+    rounds = len(bot.UPLOAD_RETRY_DELAYS_SECONDS)
+    assert delays == list(bot.UPLOAD_RETRY_DELAYS_SECONDS)
+    assert len(uploads) == (rounds + 1) * sig.SEND_MAX_ATTEMPTS
+    msgs = _messages(fake_process)
+    assert msgs.count(bot.UPLOAD_RETRYING_MESSAGE) == 1
+    assert msgs.count(bot.UPLOAD_FAILED_MESSAGE) == 1
+    assert 'Signal upload process' in bot.UPLOAD_FAILED_MESSAGE
+    assert calls == {'archive': 1, 'failure': 1}
     assert '\\u274c http://x.com' in fake_process.stdin.getvalue()  # ❌ JSON-escaped
+    assert 'Yank failed: stage=upload' in caplog.text
+    assert 'Signal upload process looks broken' in caplog.text
+
+
+def test_upload_retry_with_missing_archive_file_reports_failure(tmp_env, fake_process, monkeypatch, tmp_path):
+    bot, sig, calls, uploads, batch_id = _upload_failure_setup(monkeypatch, tmp_path, fake_process, fail_rounds=0)
+    ctx = SignalReplyContext(process=fake_process, group_id='g', recipient_number='+1',
+                             user_id='u', source_id='+1')
+    from transports import UploadRetry
+    bot.handle_upload_retry(UploadRetry(url='http://x.com', user_id='u', batch_id=batch_id, reply_context=ctx,
+                                        message='M', video_path=str(tmp_path / 'gone.mp4'), attempt=1))
+    assert uploads == []
+    assert calls['failure'] == 1
+    assert '\\u274c http://x.com' in fake_process.stdin.getvalue()
+
+
+def test_worker_dispatches_upload_retries(tmp_env, monkeypatch):
+    bot = importlib.import_module('bot')
+    importlib.reload(bot)
+    from transports import UploadRetry
+    seen = []
+    monkeypatch.setattr(bot, 'handle_upload_retry', lambda job: (seen.append(job), bot.shutdown_event.set()))
+    q = queue.Queue()
+    monkeypatch.setattr(bot, 'request_queue', q)
+    job = UploadRetry(url='u', user_id='x', batch_id=None, reply_context=None, message='m', video_path='p', attempt=1)
+    q.put(job)
+    try:
+        bot.worker_thread()
+    finally:
+        bot.shutdown_event.clear()
+    assert seen == [job]
 
 
 def test_process_incoming_message_routes_rpc_responses(tmp_env, fake_process, monkeypatch):

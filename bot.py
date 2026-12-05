@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import threading
 import time
@@ -18,7 +19,7 @@ import personality
 import stats_manager
 import datetime
 from config import BOT_NUMBER, BOT_UUID, LOGS_DIR
-from transports import YankRequest, SignalReplyContext, parse_command
+from transports import YankRequest, SignalReplyContext, UploadRetry, parse_command
 
 # Ensure logs directory exists
 os.makedirs(LOGS_DIR, exist_ok=True)
@@ -78,9 +79,18 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
+# After the immediate send attempts fail, the saved video is re-sent in the
+# background after each of these delays (each round makes the same attempts).
+UPLOAD_RETRY_DELAYS_SECONDS = (30, 120, 300)
+
+UPLOAD_RETRYING_MESSAGE = (
+    "I yanked the video, but Signal won't take the upload right now. 🪗 "
+    "I saved it and I'll keep trying for the next few minutes. No need to Yank it again!"
+)
 UPLOAD_FAILED_MESSAGE = (
-    "I yanked the video, but the upload to chat kept failing. 🪗💥 "
-    "Send the same Yank again to retry. I saved it, so it'll be quick."
+    "I tried for several minutes and Signal kept rejecting the upload, so something is wrong "
+    "with my Signal upload process, not the video. 🪗💥 I saved it in my archive; once my "
+    "upload process is fixed, a Yank will send the saved copy."
 )
 
 def _log_yank_failure(url, stage, category, detail):
@@ -94,8 +104,11 @@ def worker_thread():
     while not shutdown_event.is_set():
         try:
             req = request_queue.get(timeout=1.0)
-            logger.info(f"Worker picked up job: {req.url} for {req.user_id}")
-            handle_video_request(req)
+            if isinstance(req, UploadRetry):
+                handle_upload_retry(req)
+            else:
+                logger.info(f"Worker picked up job: {req.url} for {req.user_id}")
+                handle_video_request(req)
             request_queue.task_done()
         except queue.Empty:
             continue
@@ -121,6 +134,52 @@ def _record_batch_result(batch_id, url, success):
     logger.info(f"Batch {batch_id} complete, sending summary.")
     reply_context.send(msg)
 
+def _schedule_upload_retry(job):
+    """Queue job after its round's delay, so the worker keeps serving other requests meanwhile."""
+    delay = UPLOAD_RETRY_DELAYS_SECONDS[job.attempt - 1]
+    logger.warning(f"Upload failed for {job.url}; retrying upload "
+                   f"{job.attempt}/{len(UPLOAD_RETRY_DELAYS_SECONDS)} in {delay}s from the archive.")
+    timer = threading.Timer(delay, request_queue.put, args=(job,))
+    timer.daemon = True
+    timer.start()
+
+def handle_upload_retry(job):
+    """Re-send an archived video whose upload failed; reschedule or give up."""
+    rounds = len(UPLOAD_RETRY_DELAYS_SECONDS)
+    ctx = job.reply_context
+    success = False
+    finished = True
+    try:
+        if not os.path.exists(job.video_path):
+            _log_yank_failure(job.url, failures.STAGE_UPLOAD, failures.UNKNOWN,
+                              "archived file disappeared before the upload retry")
+            ctx.send(failures.chat_message(failures.STAGE_UPLOAD, failures.UNKNOWN))
+            stats_manager.log_failure(job.user_id, ctx.source_id, job.url,
+                                      f"{failures.STAGE_UPLOAD}/{failures.UNKNOWN}", service=ctx.service)
+            return
+
+        logger.info(f"Upload retry {job.attempt}/{rounds} for {job.url}.")
+        sent = ctx.send(job.message, [job.video_path])
+        if sent is not False:
+            logger.info(f"Upload for {job.url} succeeded on retry {job.attempt}/{rounds}.")
+            success = True
+        elif job.attempt < rounds:
+            _schedule_upload_retry(dataclasses.replace(job, attempt=job.attempt + 1))
+            finished = False
+        else:
+            _log_yank_failure(job.url, failures.STAGE_UPLOAD, failures.UNKNOWN,
+                              f"signal-cli rejected the upload in all {rounds + 1} rounds (see warnings above)")
+            logger.error("Signal upload process looks broken: every send attempt for this video was "
+                         "rejected. Check the signal-cli errors above and the signal-cli version.")
+            ctx.send(UPLOAD_FAILED_MESSAGE)
+            stats_manager.log_failure(job.user_id, ctx.source_id, job.url,
+                                      f"{failures.STAGE_UPLOAD}/{failures.UNKNOWN}", service=ctx.service)
+    except Exception as e:
+        logger.error(f"Upload retry for {job.url} crashed: {failures.redact(str(e))}", exc_info=True)
+    finally:
+        if finished and job.batch_id is not None:
+            _record_batch_result(job.batch_id, job.url, success)
+
 def handle_video_request(req):
     """Handles a single video archival request."""
     url = req.url
@@ -128,6 +187,7 @@ def handle_video_request(req):
     ctx = req.reply_context
     logger.info(f"Processing request for {url} from {user_id}")
     success = False
+    upload_retry_scheduled = False
 
     # 1. Acknowledge with a whacky ACK quip
     ctx.send(personality.get_ack())
@@ -141,8 +201,9 @@ def handle_video_request(req):
 
         def notify_retry(error=None):
             stage = getattr(error, 'stage', None)
-            logger.info(f"Notifying chat of yt-dlp update retry after {stage or 'unknown'} failure.")
-            ctx.send(failures.retry_message(stage))
+            category = getattr(error, 'category', failures.UNKNOWN)
+            logger.info(f"Notifying chat of automatic retry after {stage or 'unknown'} failure ({category}).")
+            ctx.send(failures.retry_message(stage, category))
 
         video_data = video_handler.process_video(
             url, user_id=user_id,
@@ -185,11 +246,12 @@ def handle_video_request(req):
                                       metadata_path=metadata_path, subtitle_path=sub_path,
                                       service=ctx.service)
             if sent is False:
-                _log_yank_failure(url, failures.STAGE_UPLOAD, failures.UNKNOWN,
-                                  "signal-cli rejected the upload on every attempt (see warnings above)")
-                ctx.send(UPLOAD_FAILED_MESSAGE)
-                stats_manager.log_failure(user_id, ctx.source_id, url,
-                                          f"{failures.STAGE_UPLOAD}/{failures.UNKNOWN}", service=ctx.service)
+                ctx.send(UPLOAD_RETRYING_MESSAGE)
+                _schedule_upload_retry(UploadRetry(
+                    url=url, user_id=user_id, batch_id=req.batch_id, reply_context=ctx,
+                    message=final_message, video_path=video_path, attempt=1,
+                ))
+                upload_retry_scheduled = True
             else:
                 success = True
         else:
@@ -215,7 +277,8 @@ def handle_video_request(req):
         stats_manager.log_failure(user_id, ctx.source_id, url, f"unknown/{failures.UNKNOWN}",
                                   service=ctx.service)
     finally:
-        if req.batch_id is not None:
+        # A scheduled upload retry records the batch result when it finishes.
+        if req.batch_id is not None and not upload_retry_scheduled:
             _record_batch_result(req.batch_id, url, success)
 
 def process_incoming_message(line, process):

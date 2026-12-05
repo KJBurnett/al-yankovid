@@ -9,6 +9,7 @@ from config import JAVA_HOME, SIGNAL_CLI_PATH, BOT_NUMBER
 
 logger = logging.getLogger("AlYankoVid.SignalManager")
 LAST_SIGNAL_CONFIG_DIR = None
+CURRENT_PROCESS = None  # latest signal-cli daemon, so delayed retries survive a restart
 
 # Attachment sends wait for signal-cli's JSON-RPC response so upload failures
 # (e.g. Signal CDN returning HTTP 500) are detected and retried.
@@ -19,6 +20,7 @@ SEND_RESPONSE_TIMEOUT_SECONDS = 180
 _request_ids = itertools.count(int(time.time() * 1000))
 _pending_responses = {}
 _pending_lock = threading.Lock()
+_write_lock = threading.Lock()
 
 def _build_signal_env():
     env = os.environ.copy()
@@ -137,6 +139,8 @@ def run_signal_daemon():
         bufsize=1,
         creationflags=creationflags
     )
+    global CURRENT_PROCESS
+    CURRENT_PROCESS = process
     return process
 
 def handle_rpc_response(msg):
@@ -170,6 +174,16 @@ def _wait_for_response(process, waiter, timeout):
             return waiter['response']
         if process.poll() is not None:
             return None
+    return None
+
+def _live_process(process):
+    """The given daemon if it is running, else the current one (after a restart), else None."""
+    if process is not None and process.poll() is None:
+        return process
+    current = CURRENT_PROCESS
+    if current is not None and current is not process and current.poll() is None:
+        logger.info("Signal daemon was restarted; sending through the new one.")
+        return current
     return None
 
 def _build_send_payload(request_id, recipient_group, recipient_number, message, attachments):
@@ -211,7 +225,8 @@ def send_message(process, recipient_group, recipient_number, message, attachment
     timeout = SEND_RESPONSE_TIMEOUT_SECONDS if timeout is None else timeout
 
     for attempt in range(1, attempts + 1):
-        if not process or process.poll() is not None:
+        process = _live_process(process)
+        if not process:
             logger.error("Cannot send message: Signal daemon is not running.")
             return False
 
@@ -224,8 +239,9 @@ def send_message(process, recipient_group, recipient_number, message, attachment
 
         try:
             try:
-                process.stdin.write(json.dumps(payload) + "\n")
-                process.stdin.flush()
+                with _write_lock:
+                    process.stdin.write(json.dumps(payload) + "\n")
+                    process.stdin.flush()
             except Exception as e:
                 logger.error(f"Failed to send message: {e}")
                 return False

@@ -2,8 +2,10 @@
 
 Chat replies say which stage failed and why, in Weird Al's voice, without raw
 tool output, URLs, or credentials. The underlying error goes to the server log,
-redacted. A yt-dlp update is suggested only when the cause is unknown, since
-login, rate-limit, TLS and unsupported-site failures are not fixed by updating.
+redacted. Failed metadata/download steps are retried once automatically, except for
+login and unsupported-site failures, which a second try cannot fix. A yt-dlp
+update runs before that retry only when the cause is unknown, since login,
+rate-limit, TLS and unsupported-site failures are not fixed by updating.
 """
 import re
 
@@ -96,6 +98,11 @@ def classify(stderr):
     return UNKNOWN
 
 
+def should_retry(category):
+    """Retry once unless a second try cannot succeed (login wall or unsupported site)."""
+    return category not in (LOGIN_REQUIRED, UNSUPPORTED_URL)
+
+
 def should_update_ytdlp(category):
     """Only an unexplained yt-dlp failure might be fixed by a newer yt-dlp."""
     return category == UNKNOWN
@@ -114,8 +121,10 @@ def chat_message(stage, category):
     return f"Yikes, I hit a snag {phrase}! {reason}"
 
 
-def retry_message(stage):
-    """Reply sent before an update-and-retry, which only happens for unknown failures."""
+def retry_message(stage, category=UNKNOWN):
+    """Reply sent before the automatic second try."""
     phrase = _STAGE_PHRASES.get(stage, "on my end")
-    return (f"Hmm, I hit a snag {phrase} and couldn't tell why. "
-            "Let me check for a yt-dlp update and try once more... 🪗🔧")
+    if should_update_ytdlp(category):
+        return (f"Hmm, I hit a snag {phrase}. Let me check for a yt-dlp update and "
+                "try again in a few seconds... 🪗🔧")
+    return f"Hmm, I hit a snag {phrase}. Trying again in a few seconds... 🪗🔧"

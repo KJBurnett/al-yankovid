@@ -560,7 +560,7 @@ def test_get_video_info_unsupported_url_raises_unsupported(tmp_env, monkeypatch)
 def _process_video_with_failure(monkeypatch, tmp_path, stderr):
     import subprocess
     import video_handler as vh
-    calls = {'info': 0, 'update': 0, 'retry_cb': []}
+    calls = {'info': 0, 'update': 0, 'retry_cb': [], 'sleeps': []}
 
     def failing_info(url):
         calls['info'] += 1
@@ -568,28 +568,36 @@ def _process_video_with_failure(monkeypatch, tmp_path, stderr):
     monkeypatch.setattr(vh, 'get_video_info', failing_info)
     monkeypatch.setattr(vh, 'check_archive', lambda url: None)
     monkeypatch.setattr(vh, 'update_ytdlp', lambda: calls.__setitem__('update', calls['update'] + 1))
-    monkeypatch.setattr(vh.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(vh.time, 'sleep', lambda s: calls['sleeps'].append(s))
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(vh.DownloadError):
-        vh.process_video('http://x', retry_callback=lambda e: calls['retry_cb'].append(e))
+    with pytest.raises(vh.VideoHandlerError):
+        vh.process_video('http://x', retry_callback=lambda e: calls['retry_cb'].append(e.category))
     return calls
 
 
-@pytest.mark.parametrize('stderr', [
-    "ERROR: [youtube] x: Sign in to confirm you're not a bot",
-    "ERROR: [instagram] x: HTTP Error 429: Too Many Requests",
-    "ERROR: Unable to download webpage: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+@pytest.mark.parametrize('stderr, category', [
+    ("ERROR: [youtube] x: Sign in to confirm you're not a bot", 'login_required'),
+    ("ERROR: Unsupported URL: https://nope.example/x", 'unsupported_url'),
 ])
-def test_process_video_does_not_update_for_known_causes(tmp_env, monkeypatch, tmp_path, stderr):
+def test_process_video_does_not_retry_when_retry_cannot_help(tmp_env, monkeypatch, tmp_path, stderr, category):
     calls = _process_video_with_failure(monkeypatch, tmp_path, stderr)
-    assert calls == {'info': 1, 'update': 0, 'retry_cb': []}
+    assert calls == {'info': 1, 'update': 0, 'retry_cb': [], 'sleeps': []}
 
 
-def test_process_video_updates_and_retries_once_for_unknown(tmp_env, monkeypatch, tmp_path):
+@pytest.mark.parametrize('stderr, category', [
+    ("ERROR: [instagram] x: HTTP Error 429: Too Many Requests", 'rate_limited'),
+    ("ERROR: Unable to download webpage: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+     'tls_failure'),
+])
+def test_process_video_retries_after_5s_without_update_for_known_causes(tmp_env, monkeypatch, tmp_path, stderr, category):
+    calls = _process_video_with_failure(monkeypatch, tmp_path, stderr)
+    assert calls == {'info': 2, 'update': 0, 'retry_cb': [category], 'sleeps': [5]}
+
+
+def test_process_video_updates_and_retries_after_5s_for_unknown(tmp_env, monkeypatch, tmp_path):
+    """Issue #30's Instagram error: one automatic second try, 5s later, after an update check."""
     calls = _process_video_with_failure(monkeypatch, tmp_path, INSTAGRAM_EMPTY_MEDIA)
-    assert calls['info'] == 2
-    assert calls['update'] == 1
-    assert [e.stage for e in calls['retry_cb']] == ['metadata']
+    assert calls == {'info': 2, 'update': 1, 'retry_cb': ['unknown'], 'sleeps': [5]}
 
 
 def test_update_ytdlp_logs_when_version_unchanged(tmp_env, monkeypatch, caplog):

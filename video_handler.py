@@ -71,6 +71,7 @@ def _ytdlp_failure(stage, e):
 YT_DLP_CMD = None
 FFMPEG_CMD = 'ffmpeg'
 AUDIO_BITRATE_KBPS = 192
+RETRY_DELAY_SECONDS = 5  # wait before the automatic second try of a failed download
 
 logger = logging.getLogger("AlYankoVid.VideoHandler")
 
@@ -522,19 +523,22 @@ def process_video(url, user_id="Unknown", retry=True, progress_callback=None, re
 
             downloaded_path = download_video(url, temp_dir, video_id=info.get('id'))
         except DownloadError as e:
-            if retry and failures.should_update_ytdlp(e.category):
-                logger.warning(f"{e.stage} step failed for an unknown reason; updating yt-dlp and retrying once.")
+            if retry and failures.should_retry(e.category):
+                update = failures.should_update_ytdlp(e.category)
+                logger.warning(f"{e.stage} step failed (reason={e.category}); retrying once in "
+                               f"{RETRY_DELAY_SECONDS}s{' after a yt-dlp update check' if update else ''}.")
                 if retry_callback:
                     retry_callback(e)
-                update_ytdlp()
-                time.sleep(2)
+                if update:
+                    update_ytdlp()
+                time.sleep(RETRY_DELAY_SECONDS)
                 return process_video(url, user_id=user_id, retry=False,
                                      progress_callback=progress_callback, retry_callback=retry_callback,
                                      upload_limit_mb=upload_limit_mb, service=service)
             else:
                 if retry:
                     logger.warning(f"Not retrying: {e.stage} step failed with reason={e.category}, "
-                                   "which a yt-dlp update would not fix.")
+                                   "which a second try cannot fix.")
                 raise
 
         if not downloaded_path:

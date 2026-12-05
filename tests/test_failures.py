@@ -70,8 +70,20 @@ def test_chat_message_names_stage_and_reason_without_raw_output(stage, category)
     assert 'http' not in msg and 'ERROR' not in msg
 
 
+@pytest.mark.parametrize('category, expected', [
+    (failures.UNKNOWN, True),
+    (failures.RATE_LIMITED, True),
+    (failures.TLS_FAILURE, True),
+    (failures.LOGIN_REQUIRED, False),
+    (failures.UNSUPPORTED_URL, False),
+])
+def test_should_retry_skips_only_hopeless_causes(category, expected):
+    assert failures.should_retry(category) is expected
+
+
 def test_chat_message_does_not_suggest_update_for_known_causes():
     for category in (failures.LOGIN_REQUIRED, failures.RATE_LIMITED, failures.TLS_FAILURE,
                      failures.UNSUPPORTED_URL, failures.UNKNOWN):
         assert 'update' not in failures.chat_message(failures.STAGE_DOWNLOAD, category).lower()
-    assert 'yt-dlp update' in failures.retry_message(failures.STAGE_DOWNLOAD)
+    assert 'yt-dlp update' in failures.retry_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN)
+    assert 'update' not in failures.retry_message(failures.STAGE_DOWNLOAD, failures.RATE_LIMITED)

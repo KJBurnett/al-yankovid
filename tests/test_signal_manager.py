@@ -255,3 +255,17 @@ def test_handle_rpc_response_ignores_incoming_messages():
     import signal_manager
     assert signal_manager.handle_rpc_response({'jsonrpc': '2.0', 'method': 'receive', 'params': {}}) is False
     assert signal_manager.handle_rpc_response({'jsonrpc': '2.0', 'id': 123, 'result': {}}) is True
+
+
+def test_send_uses_restarted_daemon_when_original_is_dead(fake_process, monkeypatch):
+    """Delayed upload retries hold the old process; they should go through the new one."""
+    import signal_manager
+    _no_sleep(monkeypatch)
+
+    class Dead:
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(signal_manager, 'CURRENT_PROCESS', fake_process)
+    assert signal_manager.send_message(Dead(), 'g', None, 'hi', attachments=['/a.mp4']) is True
+    assert len(_sent_payloads(fake_process)) == 1
