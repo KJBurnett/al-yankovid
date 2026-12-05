@@ -38,13 +38,37 @@ def tmp_env(tmp_path, monkeypatch):
 
 @pytest.fixture
 def fake_process():
+    import json
+    import signal_manager
+
+    def default_responder(req):
+        return {'result': {'timestamp': 1}}
+
     class FakeStdin(io.StringIO):
+        """Records JSON-RPC requests and answers each one like signal-cli would."""
+        responder = staticmethod(default_responder)
+
+        def write(self, s):
+            n = super().write(s)
+            for line in s.splitlines():
+                try:
+                    req = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(req, dict) and 'id' in req and self.responder is not None:
+                    resp = self.responder(req)
+                    if resp is not None:
+                        signal_manager.handle_rpc_response(dict(resp, id=req['id'], jsonrpc='2.0'))
+            return n
+
         def flush(self):
             return super().flush()
 
     class FakeProcess:
         def __init__(self):
+            self.responder = default_responder
             self.stdin = FakeStdin()
+            self.stdin.responder = lambda req: self.responder(req)
             self.stdout = io.StringIO()
             self.stderr = io.StringIO()
 

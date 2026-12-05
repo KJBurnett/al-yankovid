@@ -1,3 +1,4 @@
+import pytest
 import os
 import json
 import importlib
@@ -507,3 +508,96 @@ def test_process_video_upload_limit_mb_kwarg_honored(tmp_env, monkeypatch, tmp_p
     # With upload_limit_mb=5 the same 10 MB file must raise FileTooLargeError
     with pytest.raises(vh.FileTooLargeError):
         vh.process_video(url + '?custom', user_id='tester', upload_limit_mb=5)
+
+
+
+INSTAGRAM_EMPTY_MEDIA = (
+    "Deprecated Feature: Support for Python version 3.10 has been deprecated. Please update to Python 3.11 or above\n"
+    "ERROR: [Instagram] abc: Instagram sent an empty media response. Check if this post is accessible in your "
+    "browser without being logged-in. If it is not, then use --cookies-from-browser or --cookies for the "
+    "authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how "
+    "to manually pass cookies. Otherwise, if the post is accessible in browser without being logged-in, please "
+    "report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue "
+    "template. Confirm you are on the latest version using  yt-dlp -U\n"
+)
+
+
+def test_download_error_keeps_raw_error_out_of_chat(tmp_env, monkeypatch, tmp_path, caplog):
+    """Issue #30/#31: the reply names the stage; the real error goes to the log."""
+    import logging
+    import subprocess
+    import video_handler as vh
+
+    def boom(*a, **k):
+        raise subprocess.CalledProcessError(1, 'yt-dlp', output='', stderr=INSTAGRAM_EMPTY_MEDIA)
+    monkeypatch.setattr(vh, 'download_video_with_format', boom)
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(vh.DownloadError) as exc:
+            vh.download_video('http://x', str(tmp_path / 'out'), video_id='abc')
+    e = exc.value
+    assert e.stage == 'download' and e.category == 'unknown'
+    assert 'downloading' in str(e)
+    assert 'http' not in str(e) and 'Deprecated' not in str(e)
+    assert 'empty media response' in e.detail
+    assert 'reason=unknown' in caplog.text and 'empty media response' in caplog.text
+
+
+def test_get_video_info_unsupported_url_raises_unsupported(tmp_env, monkeypatch):
+    import subprocess
+    import video_handler as vh
+    monkeypatch.setattr(vh, 'resolve_ytdlp_cmd', lambda: ['yt-dlp'])
+
+    def boom(*a, **k):
+        raise subprocess.CalledProcessError(1, 'yt-dlp', stderr="ERROR: Unsupported URL: https://nope.example/x")
+    monkeypatch.setattr(vh, 'safe_subprocess_run', boom)
+    with pytest.raises(vh.UnsupportedURLError) as exc:
+        vh.get_video_info('https://nope.example/x')
+    assert exc.value.stage == 'metadata'
+    assert 'unsupported' in str(exc.value).lower()
+
+
+def _process_video_with_failure(monkeypatch, tmp_path, stderr):
+    import subprocess
+    import video_handler as vh
+    calls = {'info': 0, 'update': 0, 'retry_cb': []}
+
+    def failing_info(url):
+        calls['info'] += 1
+        raise vh._ytdlp_failure('metadata', subprocess.CalledProcessError(1, 'yt-dlp', stderr=stderr))
+    monkeypatch.setattr(vh, 'get_video_info', failing_info)
+    monkeypatch.setattr(vh, 'check_archive', lambda url: None)
+    monkeypatch.setattr(vh, 'update_ytdlp', lambda: calls.__setitem__('update', calls['update'] + 1))
+    monkeypatch.setattr(vh.time, 'sleep', lambda s: None)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(vh.DownloadError):
+        vh.process_video('http://x', retry_callback=lambda e: calls['retry_cb'].append(e))
+    return calls
+
+
+@pytest.mark.parametrize('stderr', [
+    "ERROR: [youtube] x: Sign in to confirm you're not a bot",
+    "ERROR: [instagram] x: HTTP Error 429: Too Many Requests",
+    "ERROR: Unable to download webpage: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed>",
+])
+def test_process_video_does_not_update_for_known_causes(tmp_env, monkeypatch, tmp_path, stderr):
+    calls = _process_video_with_failure(monkeypatch, tmp_path, stderr)
+    assert calls == {'info': 1, 'update': 0, 'retry_cb': []}
+
+
+def test_process_video_updates_and_retries_once_for_unknown(tmp_env, monkeypatch, tmp_path):
+    calls = _process_video_with_failure(monkeypatch, tmp_path, INSTAGRAM_EMPTY_MEDIA)
+    assert calls['info'] == 2
+    assert calls['update'] == 1
+    assert [e.stage for e in calls['retry_cb']] == ['metadata']
+
+
+def test_update_ytdlp_logs_when_version_unchanged(tmp_env, monkeypatch, caplog):
+    import logging
+    import video_handler as vh
+    monkeypatch.setattr(vh, 'resolve_ytdlp_cmd', lambda: ['yt-dlp'])
+    monkeypatch.setattr(vh, '_ytdlp_version', lambda: '2026.10.21')
+    monkeypatch.setattr(vh, 'safe_subprocess_run', lambda *a, **k: None)
+    with caplog.at_level(logging.INFO):
+        assert vh.update_ytdlp() is True
+    assert 'already at newest installable version (2026.10.21)' in caplog.text

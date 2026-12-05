@@ -2,11 +2,23 @@ import subprocess
 import json
 import time
 import os
+import itertools
 import logging
+import threading
 from config import JAVA_HOME, SIGNAL_CLI_PATH, BOT_NUMBER
 
 logger = logging.getLogger("AlYankoVid.SignalManager")
 LAST_SIGNAL_CONFIG_DIR = None
+
+# Attachment sends wait for signal-cli's JSON-RPC response so upload failures
+# (e.g. Signal CDN returning HTTP 500) are detected and retried.
+SEND_MAX_ATTEMPTS = 3
+SEND_RETRY_DELAY_SECONDS = 5
+SEND_RESPONSE_TIMEOUT_SECONDS = 180
+
+_request_ids = itertools.count(int(time.time() * 1000))
+_pending_responses = {}
+_pending_lock = threading.Lock()
 
 def _build_signal_env():
     env = os.environ.copy()
@@ -127,32 +139,123 @@ def run_signal_daemon():
     )
     return process
 
-def send_message(process, recipient_group, recipient_number, message, attachments=None):
-    """Sends a message via JSON-RPC."""
-    if not process or process.poll() is not None:
-        logger.error("Cannot send message: Signal daemon is not running.")
-        return
+def handle_rpc_response(msg):
+    """Route a JSON-RPC response from signal-cli to the sender waiting on it.
 
+    Returns True when msg is a response (it has an id and no method), so the
+    caller can stop treating it as an incoming message.
+    """
+    if not isinstance(msg, dict) or 'method' in msg or 'id' not in msg:
+        return False
+    with _pending_lock:
+        waiter = _pending_responses.get(msg['id'])
+    if waiter is not None:
+        waiter['response'] = msg
+        waiter['event'].set()
+    elif 'error' in msg:
+        logger.warning(f"signal-cli request {msg['id']} failed: {_describe_rpc_error(msg['error'])}")
+    return True
+
+def _describe_rpc_error(error):
+    if isinstance(error, dict):
+        text = error.get('message') or json.dumps(error)
+    else:
+        text = str(error)
+    return text[:500]
+
+def _wait_for_response(process, waiter, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if waiter['event'].wait(min(1.0, max(0.0, deadline - time.monotonic()))):
+            return waiter['response']
+        if process.poll() is not None:
+            return None
+    return None
+
+def _build_send_payload(request_id, recipient_group, recipient_number, message, attachments):
     payload = {
         "jsonrpc": "2.0",
         "method": "send",
         "params": {
             "message": message,
         },
-        "id": int(time.time() * 1000)
+        "id": request_id
     }
-    
+
     if recipient_group:
         payload["params"]["groupId"] = recipient_group
     elif recipient_number:
         payload["params"]["recipient"] = recipient_number
-        
+
     if attachments:
         payload["params"]["attachments"] = attachments
-        
-    try:
-        json_payload = json.dumps(payload)
-        process.stdin.write(json_payload + "\n")
-        process.stdin.flush()
-    except Exception as e:
-        logger.error(f"Failed to send message: {e}")
+    return payload
+
+def send_message(process, recipient_group, recipient_number, message, attachments=None, wait=None,
+                 max_attempts=None, retry_delay=None, timeout=None):
+    """Sends a message via JSON-RPC.
+
+    With wait=True (the default when attachments are given) this blocks until
+    signal-cli answers, retrying failed sends, and returns True on success or
+    False on failure. It returns None when no answer came in time; that send is
+    not retried because it may still have been delivered.
+
+    Text-only sends default to fire-and-forget (returns True once written):
+    some are made from the thread that reads signal-cli's stdout, which must
+    not block waiting for its own response.
+    """
+    if wait is None:
+        wait = bool(attachments)
+    attempts = max(1, max_attempts or SEND_MAX_ATTEMPTS) if wait else 1
+    delay = SEND_RETRY_DELAY_SECONDS if retry_delay is None else retry_delay
+    timeout = SEND_RESPONSE_TIMEOUT_SECONDS if timeout is None else timeout
+
+    for attempt in range(1, attempts + 1):
+        if not process or process.poll() is not None:
+            logger.error("Cannot send message: Signal daemon is not running.")
+            return False
+
+        request_id = next(_request_ids)
+        payload = _build_send_payload(request_id, recipient_group, recipient_number, message, attachments)
+        waiter = {'event': threading.Event(), 'response': None} if wait else None
+        if waiter:
+            with _pending_lock:
+                _pending_responses[request_id] = waiter
+
+        try:
+            try:
+                process.stdin.write(json.dumps(payload) + "\n")
+                process.stdin.flush()
+            except Exception as e:
+                logger.error(f"Failed to send message: {e}")
+                return False
+
+            if not wait:
+                return True
+
+            response = _wait_for_response(process, waiter, timeout)
+        finally:
+            if waiter:
+                with _pending_lock:
+                    _pending_responses.pop(request_id, None)
+
+        if response is None:
+            logger.warning(
+                f"No response from signal-cli for send {request_id} within {timeout}s; "
+                "not retrying in case it was delivered."
+            )
+            return None
+
+        if 'error' not in response:
+            if attempt > 1:
+                logger.info(f"Signal send succeeded on attempt {attempt}/{attempts}.")
+            return True
+
+        logger.warning(
+            f"Signal send failed (attempt {attempt}/{attempts}): {_describe_rpc_error(response['error'])}"
+        )
+        if attempt < attempts:
+            time.sleep(delay)
+
+    logger.error(f"Giving up on Signal send after {attempts} attempts.")
+    return False

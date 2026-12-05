@@ -173,3 +173,85 @@ def test_select_signal_config_dir_uses_nested_when_base_has_no_match(tmp_env, tm
 
     selected = signal_manager._select_signal_config_dir(str(base), "+16014365901")
     assert selected == str(nested)
+
+
+# --- send result handling / upload retry ---------------------------------
+
+def _sent_payloads(p):
+    return [json.loads(line) for line in p.stdin.getvalue().splitlines() if line.strip()]
+
+
+def _no_sleep(monkeypatch):
+    import signal_manager
+    sleeps = []
+    monkeypatch.setattr(signal_manager.time, 'sleep', lambda s: sleeps.append(s))
+    return sleeps
+
+
+def test_attachment_send_returns_true_on_success(fake_process, monkeypatch):
+    import signal_manager
+    _no_sleep(monkeypatch)
+    assert signal_manager.send_message(fake_process, 'g', None, 'hi', attachments=['/a.mp4']) is True
+    assert len(_sent_payloads(fake_process)) == 1
+
+
+def test_attachment_send_retries_after_upload_error(fake_process, monkeypatch):
+    """Signal answered 500 once (as in issue #30); the retry should succeed."""
+    import signal_manager
+    sleeps = _no_sleep(monkeypatch)
+    answers = iter([
+        {'error': {'code': -1, 'message': 'Failed to send message: /a.mp4: [500] Bad response: 500'}},
+        {'result': {'timestamp': 2}},
+    ])
+    fake_process.responder = lambda req: next(answers)
+
+    assert signal_manager.send_message(fake_process, 'g', None, 'hi', attachments=['/a.mp4']) is True
+    payloads = _sent_payloads(fake_process)
+    assert len(payloads) == 2
+    assert payloads[0]['id'] != payloads[1]['id']
+    assert payloads[1]['params']['attachments'] == ['/a.mp4']
+    assert sleeps == [signal_manager.SEND_RETRY_DELAY_SECONDS]
+
+
+def test_attachment_send_gives_up_after_max_attempts(fake_process, monkeypatch):
+    import signal_manager
+    sleeps = _no_sleep(monkeypatch)
+    fake_process.responder = lambda req: {'error': {'code': -1, 'message': 'boom'}}
+
+    assert signal_manager.send_message(fake_process, 'g', None, 'hi', attachments=['/a.mp4']) is False
+    assert len(_sent_payloads(fake_process)) == signal_manager.SEND_MAX_ATTEMPTS
+    assert len(sleeps) == signal_manager.SEND_MAX_ATTEMPTS - 1
+
+
+def test_attachment_send_without_response_is_not_retried(fake_process, monkeypatch):
+    """A missing reply may still mean delivery, so don't risk a duplicate."""
+    import signal_manager
+    _no_sleep(monkeypatch)
+    fake_process.responder = lambda req: None
+
+    result = signal_manager.send_message(fake_process, 'g', None, 'hi', attachments=['/a.mp4'], timeout=0.05)
+    assert result is None
+    assert len(_sent_payloads(fake_process)) == 1
+    assert signal_manager._pending_responses == {}
+
+
+def test_text_send_does_not_wait_for_response(fake_process):
+    import signal_manager
+    fake_process.responder = lambda req: None
+    assert signal_manager.send_message(fake_process, 'g', None, 'hi') is True
+
+
+def test_send_returns_false_when_daemon_not_running():
+    import signal_manager
+
+    class Dead:
+        def poll(self):
+            return 1
+
+    assert signal_manager.send_message(Dead(), 'g', None, 'hi', attachments=['/a.mp4']) is False
+
+
+def test_handle_rpc_response_ignores_incoming_messages():
+    import signal_manager
+    assert signal_manager.handle_rpc_response({'jsonrpc': '2.0', 'method': 'receive', 'params': {}}) is False
+    assert signal_manager.handle_rpc_response({'jsonrpc': '2.0', 'id': 123, 'result': {}}) is True

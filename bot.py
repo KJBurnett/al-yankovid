@@ -11,6 +11,7 @@ import subprocess
 import queue
 import uuid
 
+import failures
 import video_handler
 import signal_manager
 import personality
@@ -77,6 +78,16 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
+UPLOAD_FAILED_MESSAGE = (
+    "I yanked the video, but the upload to chat kept failing. 🪗💥 "
+    "Send the same Yank again to retry. I saved it, so it'll be quick."
+)
+
+def _log_yank_failure(url, stage, category, detail):
+    """One greppable line per failed yank: which stage, why, and the underlying error."""
+    logger.error(f"Yank failed: stage={stage or 'unknown'} reason={category} "
+                 f"url={failures.redact(url)} error={detail or 'n/a'}")
+
 def worker_thread():
     """Worker thread that processes video requests sequentially."""
     logger.info("Worker thread started, waiting for jobs...")
@@ -128,10 +139,10 @@ def handle_video_request(req):
             logger.info(f"File too large, sending heavy compression notification: {quip}")
             ctx.send(quip)
 
-        def notify_retry():
-            msg = "Hmm, that didn't work. Let me update my yt-dlp and try again... 🪗🔧"
-            logger.info("Download failed, notifying chat of yt-dlp update retry.")
-            ctx.send(msg)
+        def notify_retry(error=None):
+            stage = getattr(error, 'stage', None)
+            logger.info(f"Notifying chat of yt-dlp update retry after {stage or 'unknown'} failure.")
+            ctx.send(failures.retry_message(stage))
 
         video_data = video_handler.process_video(
             url, user_id=user_id,
@@ -161,14 +172,26 @@ def handle_video_request(req):
 
             final_message = "\n\n".join(msg_parts)
 
-            logger.info(f"Successfully processed {url}, sending structured message.")
-            ctx.send(final_message, [video_path])
+            size_mb = os.path.getsize(video_path) / (1024 * 1024)
+            logger.info(f"Processed {url}; uploading {size_mb:.2f} MB to {ctx.service}.")
+            sent = ctx.send(final_message, [video_path])
+            if sent is True:
+                logger.info(f"Upload confirmed for {url}.")
+            elif sent is None:
+                logger.info(f"Upload for {url} sent; no delivery confirmation available.")
 
-            # 3. Log Stats
+            # 3. Log Stats (also indexes the archive, so a re-Yank only retries the upload)
             stats_manager.log_archive(user_id, ctx.source_id, url, video_path,
                                       metadata_path=metadata_path, subtitle_path=sub_path,
                                       service=ctx.service)
-            success = True
+            if sent is False:
+                _log_yank_failure(url, failures.STAGE_UPLOAD, failures.UNKNOWN,
+                                  "signal-cli rejected the upload on every attempt (see warnings above)")
+                ctx.send(UPLOAD_FAILED_MESSAGE)
+                stats_manager.log_failure(user_id, ctx.source_id, url,
+                                          f"{failures.STAGE_UPLOAD}/{failures.UNKNOWN}", service=ctx.service)
+            else:
+                success = True
         else:
             logger.warning(f"Failed to process {url}")
             ctx.send(personality.get_error())
@@ -176,21 +199,21 @@ def handle_video_request(req):
                                       service=ctx.service)
 
     except video_handler.FileTooLargeError as e:
-        logger.error(str(e))
+        _log_yank_failure(url, failures.STAGE_PROCESSING, "too_large", str(e))
         ctx.send("This video is too massive for Signal! It's bigger than my Accordion collection!")
         stats_manager.log_failure(user_id, ctx.source_id, url, "File too large", service=ctx.service)
-    except video_handler.UnsupportedURLError as e:
-        logger.warning(str(e))
+    except video_handler.VideoHandlerError as e:
+        # Unsupported URL, metadata or download failure: str(e) is the chat-safe reply.
+        _log_yank_failure(url, e.stage, e.category, e.detail)
         ctx.send(str(e))
-        stats_manager.log_failure(user_id, ctx.source_id, url, str(e), service=ctx.service)
-    except video_handler.DownloadError as e:
-        logger.warning(str(e))
-        ctx.send(str(e))
-        stats_manager.log_failure(user_id, ctx.source_id, url, str(e), service=ctx.service)
+        stats_manager.log_failure(user_id, ctx.source_id, url, f"{e.stage}/{e.category}",
+                                  service=ctx.service)
     except Exception as e:
-        logger.error(f"Error processing video: {e}", exc_info=True)
-        ctx.send(f"Error occurred: {str(e)}")
-        stats_manager.log_failure(user_id, ctx.source_id, url, str(e), service=ctx.service)
+        logger.error(f"Unexpected error processing {url}: {failures.redact(str(e))}", exc_info=True)
+        _log_yank_failure(url, None, failures.UNKNOWN, failures.redact(str(e)))
+        ctx.send(failures.chat_message(None, failures.UNKNOWN))
+        stats_manager.log_failure(user_id, ctx.source_id, url, f"unknown/{failures.UNKNOWN}",
+                                  service=ctx.service)
     finally:
         if req.batch_id is not None:
             _record_batch_result(req.batch_id, url, success)
@@ -198,6 +221,8 @@ def handle_video_request(req):
 def process_incoming_message(line, process):
     try:
         msg = json.loads(line)
+        if signal_manager.handle_rpc_response(msg):
+            return
         if 'method' in msg and msg['method'] == 'receive':
             envelope = msg.get('params', {}).get('envelope', {})
             data_message = envelope.get('dataMessage')
@@ -389,6 +414,9 @@ def main():
         except Exception as e:
             logger.error(f"Rocket.Chat startup failed (Signal-only mode continues): {e}", exc_info=True)
             rc_manager = None
+
+    logger.info(f"Python {sys.version.split()[0]}; yt-dlp {video_handler._ytdlp_version() or '(version unknown)'} "
+                f"via {video_handler.resolve_ytdlp_cmd()}")
 
     while not shutdown_event.is_set():
         logger.info("Starting Al YankoVid...")

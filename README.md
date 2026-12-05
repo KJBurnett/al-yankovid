@@ -13,7 +13,7 @@ A whacky Signal bot that listens for `Yank {url}` commands or `@mentions`, downl
 ## Prerequisites
 - **Java 25+**: Required for current `signal-cli` releases (e.g., `v0.14.2`).
 - **FFmpeg**: Required for video optimization.
-- **Python 3.10+**: For the bot logic.
+- **Python 3.11+**: For the bot logic.
 
 ## Setup
 

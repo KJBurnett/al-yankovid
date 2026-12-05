@@ -81,6 +81,57 @@ def test_handle_video_request_success_path(tmp_env, fake_process, monkeypatch, t
     assert called.get('called', False)
 
 
+def test_handle_video_request_reports_upload_failure(tmp_env, fake_process, monkeypatch, tmp_path, make_signal_req):
+    """When signal-cli keeps rejecting the video, tell chat instead of going quiet."""
+    bot = importlib.import_module('bot')
+    importlib.reload(bot)
+    vh = importlib.import_module('video_handler')
+    importlib.reload(vh)
+    sig = importlib.import_module('signal_manager')
+    monkeypatch.setattr(sig.time, 'sleep', lambda s: None)
+    v = tmp_path / 'video.mp4'
+    v.write_text('x')
+
+    monkeypatch.setattr(vh, 'process_video',
+                        lambda url, **k: (str(v), 'T', 'D', None, None, 'Instagram', True))
+    pers = importlib.import_module('personality')
+    monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
+    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_batch_complete', lambda: 'BATCH_DONE')
+    sm = importlib.import_module('stats_manager')
+    archived = []
+    monkeypatch.setattr(sm, 'log_archive', lambda *a, **k: archived.append(a))
+
+    fake_process.responder = lambda req: (
+        {'error': {'code': -1, 'message': '[500] Bad response: 500'}}
+        if req['params'].get('attachments') else {'result': {}}
+    )
+
+    batch_id = 'upload-fail'
+    ctx = SignalReplyContext(process=fake_process, group_id='g', recipient_number='+1',
+                             user_id='u', source_id='+1')
+    bot.batch_state[batch_id] = {'total': 1, 'results': [], 'reply_context': ctx, 'user_id': 'u'}
+    req = make_signal_req('http://x.com', group_id='g', user_id='u', source_id='+1', batch_id=batch_id)
+    bot.handle_video_request(req)
+
+    payloads = [json.loads(l) for l in fake_process.stdin.getvalue().splitlines() if l.strip()]
+    uploads = [p for p in payloads if p['params'].get('attachments')]
+    assert len(uploads) == sig.SEND_MAX_ATTEMPTS
+    assert any(p['params']['message'] == bot.UPLOAD_FAILED_MESSAGE for p in payloads)
+    assert archived, "archive must still be indexed so a re-Yank only retries the upload"
+    assert '\\u274c http://x.com' in fake_process.stdin.getvalue()  # ❌ JSON-escaped
+
+
+def test_process_incoming_message_routes_rpc_responses(tmp_env, fake_process, monkeypatch):
+    bot = importlib.import_module('bot')
+    importlib.reload(bot)
+    sig = importlib.import_module('signal_manager')
+    seen = []
+    monkeypatch.setattr(sig, 'handle_rpc_response', lambda m: seen.append(m) or True)
+    bot.process_incoming_message(json.dumps({'jsonrpc': '2.0', 'id': 7, 'result': {}}), fake_process)
+    assert seen and seen[0]['id'] == 7
+
+
 def test_handle_video_request_mentions_silent_video(tmp_env, fake_process, monkeypatch, tmp_path, make_signal_req):
     bot = importlib.import_module('bot')
     importlib.reload(bot)

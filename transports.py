@@ -24,7 +24,7 @@ class SignalReplyContext:
     service: str = "signal"
 
     def send(self, message, attachments=None):
-        signal_manager.send_message(self.process, self.group_id, self.user_id, message, attachments)
+        return signal_manager.send_message(self.process, self.group_id, self.user_id, message, attachments)
 
     def upload_limit_mb(self) -> int:
         return config.UPLOAD_LIMIT_MB
@@ -39,7 +39,7 @@ class RocketChatReplyContext:
     service: str = "rocketchat"
 
     def send(self, message, attachments=None):
-        self.manager.send(self.room_id, message, attachments)
+        return self.manager.send(self.room_id, message, attachments)
 
     def upload_limit_mb(self) -> int:
         return self.manager.max_upload_mb
