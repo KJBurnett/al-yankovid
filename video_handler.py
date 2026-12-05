@@ -9,6 +9,7 @@ import logging
 import time
 from shutil import which
 from config import ARCHIVE_ROOT, MAX_SIZE_MB, UPLOAD_LIMIT_MB
+import failures
 
 class FileTooLargeError(Exception):
     """Raised when the final file size exceeds the upload limit."""
@@ -34,21 +35,43 @@ def safe_subprocess_run(command, **kwargs):
     return subprocess.run(command, **kwargs)
 
 class VideoHandlerError(Exception):
-    """Base class for video handler errors."""
-    pass
+    """Base class for video handler errors.
+
+    stage and category come from failures.py. The message (str(e)) is the
+    chat-safe reply; detail is the redacted underlying error for logs.
+    """
+    def __init__(self, message=None, stage=None, category=failures.UNKNOWN, detail=None):
+        self.stage = stage
+        self.category = category
+        self.detail = detail
+        super().__init__(message or failures.chat_message(stage, category))
 
 class UnsupportedURLError(VideoHandlerError):
     """Raised when the URL is not supported by yt-dlp."""
-    pass
+    def __init__(self, message=None, stage=failures.STAGE_METADATA, detail=None):
+        super().__init__(message, stage=stage, category=failures.UNSUPPORTED_URL, detail=detail)
 
 class DownloadError(VideoHandlerError):
-    """Raised when a download fails."""
+    """Raised when fetching metadata or media fails."""
     pass
+
+def _ytdlp_failure(stage, e):
+    """Log a failed yt-dlp call and build the matching exception."""
+    stderr = e.stderr or ""
+    category = failures.classify(stderr)
+    detail = failures.summarize(stderr)
+    logger.error(f"yt-dlp {stage} step failed (exit {e.returncode}, reason={category}): {detail}")
+    for line in failures.error_lines(stderr)[:20]:
+        logger.info(f"yt-dlp stderr: {failures.redact(line)[:500]}")
+    if category == failures.UNSUPPORTED_URL:
+        return UnsupportedURLError(stage=stage, detail=detail)
+    return DownloadError(stage=stage, category=category, detail=detail)
 
 # Configuration
 YT_DLP_CMD = None
 FFMPEG_CMD = 'ffmpeg'
 AUDIO_BITRATE_KBPS = 192
+RETRY_DELAY_SECONDS = 5  # wait before the automatic second try of a failed download
 
 logger = logging.getLogger("AlYankoVid.VideoHandler")
 
@@ -123,14 +146,7 @@ def get_video_info(url):
         result = safe_subprocess_run(command, capture_output=True, text=True, check=True, encoding='utf-8')
         return json.loads(result.stdout)
     except subprocess.CalledProcessError as e:
-        stderr = e.stderr or ""
-        if "Unsupported URL" in stderr:
-            raise UnsupportedURLError("Al says: That URL is as unsupported as an accordion in a library!")
-        elif "Authentication is required" in stderr or "sign in" in stderr.lower() or "cookies" in stderr.lower():
-            raise DownloadError(f"Error: This video requires a logged in account. You can feed me, the wonderful Yankovid, cookies by looking at https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp")
-        else:
-            logger.error(f"Error getting video info: {stderr}")
-            raise DownloadError(f"Something went wrong while I was scoping out the video: {stderr.split(':')[-1].strip()}")
+        raise _ytdlp_failure(failures.STAGE_METADATA, e)
 
 def _remove_new_files(output_dir, baseline_files):
     """Delete files created after an attempt, used to clean up silent candidates."""
@@ -234,14 +250,13 @@ def download_video(url, output_dir, video_id=None, format_selectors=None):
 
         return last_path
     except subprocess.CalledProcessError as e:
-        stderr = e.stderr or ""
-        logger.error(f"Error downloading video: {stderr}")
-        raise DownloadError(f"The download failed! My digital bellows popped: {stderr.split(':')[-1].strip()}")
+        raise _ytdlp_failure(failures.STAGE_DOWNLOAD, e)
     except VideoHandlerError:
         raise
     except Exception as e:
-        logger.error(f"Unexpected error during download: {e}")
-        raise DownloadError(f"Even I don't know what happened there! *Accordion screech*")
+        logger.error(f"Unexpected error during download: {failures.redact(str(e))}", exc_info=True)
+        raise DownloadError(stage=failures.STAGE_DOWNLOAD, category=failures.UNKNOWN,
+                            detail=failures.redact(str(e)))
 
 def archive_metadata(archive_dir, info, request_service=None):
     """Saves relevant metadata to a JSON file in the archive."""
@@ -446,13 +461,26 @@ def find_subtitle_file(directory, video_filename_base):
         
     return selected
 
+def _ytdlp_version():
+    try:
+        result = safe_subprocess_run(resolve_ytdlp_cmd() + ['--version'], capture_output=True,
+                                     text=True, encoding='utf-8', timeout=30)
+        return (result.stdout or "").strip() or None
+    except Exception:
+        return None
+
 def update_ytdlp():
     """Attempts to update yt-dlp to the latest version."""
     logger.info("Attempting to update yt-dlp...")
     try:
+        before = _ytdlp_version()
         safe_subprocess_run([sys.executable, '-m', 'pip', 'install', '-U', 'yt-dlp'], check=True, capture_output=True, encoding='utf-8')
         resolve_ytdlp_cmd()
-        logger.info("yt-dlp updated successfully.")
+        after = _ytdlp_version()
+        if before and before == after:
+            logger.info(f"yt-dlp already at newest installable version ({after}); retrying anyway.")
+        else:
+            logger.info(f"yt-dlp updated successfully ({before or 'unknown'} -> {after or 'unknown'}).")
         return True
     except Exception as e:
         logger.error(f"Failed to update yt-dlp: {e}")
@@ -495,16 +523,22 @@ def process_video(url, user_id="Unknown", retry=True, progress_callback=None, re
 
             downloaded_path = download_video(url, temp_dir, video_id=info.get('id'))
         except DownloadError as e:
-            if retry:
-                logger.warning(f"Failed: {e}. Attempting yt-dlp update and retry...")
+            if retry and failures.should_retry(e.category):
+                update = failures.should_update_ytdlp(e.category)
+                logger.warning(f"{e.stage} step failed (reason={e.category}); retrying once in "
+                               f"{RETRY_DELAY_SECONDS}s{' after a yt-dlp update check' if update else ''}.")
                 if retry_callback:
-                    retry_callback()
-                update_ytdlp()
-                time.sleep(2)
+                    retry_callback(e)
+                if update:
+                    update_ytdlp()
+                time.sleep(RETRY_DELAY_SECONDS)
                 return process_video(url, user_id=user_id, retry=False,
                                      progress_callback=progress_callback, retry_callback=retry_callback,
                                      upload_limit_mb=upload_limit_mb, service=service)
             else:
+                if retry:
+                    logger.warning(f"Not retrying: {e.stage} step failed with reason={e.category}, "
+                                   "which a second try cannot fix.")
                 raise
 
         if not downloaded_path:
