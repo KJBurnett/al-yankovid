@@ -57,7 +57,7 @@ class RocketChatReplyContext:
         return self.manager.max_upload_mb
 
 
-def parse_command(message_text, is_mentioned, is_dm):
+def parse_command(message_text, is_mentioned, is_dm, *, mention_name=None):
     """Classify an incoming message into a CommandIntent tuple.
 
     Returns one of:
@@ -67,6 +67,8 @@ def parse_command(message_text, is_mentioned, is_dm):
       ('conversational',)
       ('greeting',)
       ('sites',)
+      ('version',)
+      ('help',)
       ('ignore',)
     """
     # Delete
@@ -81,6 +83,24 @@ def parse_command(message_text, is_mentioned, is_dm):
 
     if (is_yank or is_mentioned or is_dm) and urls:
         return ('yank', urls)
+
+    # Treat help and version aliases as commands, not words in normal chatter.
+    if is_mentioned or is_dm:
+        command = message_text.strip()
+        if is_mentioned:
+            # Signal represents a native mention with U+FFFC; Rocket.Chat
+            # includes its configured @username in the text.
+            mention = (
+                r"@(?:" + re.escape(mention_name) + r"|Al YankoVid)"
+                if mention_name else r"@Al YankoVid"
+            )
+            command = re.sub(
+                rf"^(?:\ufffc|{mention})(?=[\s,:]|$)[\s,:]*",
+                "", command, count=1, flags=re.IGNORECASE,
+            )
+        match = re.fullmatch(r"(about|version|help)[!?]?", command, re.IGNORECASE)
+        if match:
+            return ('help',) if match.group(1).lower() == "help" else ('version',)
 
     # Stats
     if re.search(r'\b(Al,?\s+stats|stats,?\s+Al)\b', message_text, re.IGNORECASE) or \

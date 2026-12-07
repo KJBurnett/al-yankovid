@@ -1,0 +1,7 @@
+# Release notes
+
+## 1.1.0
+
+- Added matching `about` and `version` replies and a command list in Signal and Rocket.Chat.
+- The version reply identifies the running build and downloader versions, with links to its public build and these notes.
+- Includes the recent move to Python 3.12 for newer yt-dlp versions, clearer download and delivery errors, and retries for rejected Signal uploads.

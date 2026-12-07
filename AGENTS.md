@@ -31,3 +31,13 @@ Recent history favors short imperative commit subjects such as `Fix Dockerfile: 
 
 ## Security & Configuration Tips
 Never commit `.env`, `data/`, `archive/`, Signal registration files, or downloaded runtime artifacts. `signal-cli` should be installed locally or by Docker build, not checked into Git.
+
+## Version and release notes
+
+Every new PR must bump the root `VERSION` file and add concise, user-facing bullets
+under that exact version in `CHANGELOG.md`. Keep the major at 1 unless the
+maintainer explicitly approves otherwise. Bump the minor and reset the patch
+to zero for a new feature; bump the patch for fixes, docs, and maintenance.
+Pick the version from current `main` and existing tags, and refresh it before
+merge if a concurrent PR has already used it. Do not create release tags as
+part of opening a PR.

@@ -10,6 +10,7 @@ import requests
 
 import personality
 import stats_manager
+import version_info
 from transports import YankRequest, RocketChatReplyContext, parse_command
 
 logger = logging.getLogger("AlYankoVid.RocketChat")
@@ -306,7 +307,8 @@ class RocketChatManager:
         # Mention detection
         mentions = rc_msg.get("mentions") or []
         is_mentioned = any(
-            m.get("_id") == self._user_id or m.get("username") == self.bot_username
+            (self._user_id and m.get("_id") == self._user_id)
+            or (self.bot_username and m.get("username") == self.bot_username)
             for m in mentions
         )
 
@@ -319,7 +321,11 @@ class RocketChatManager:
             source_id=sender_id,
         )
 
-        intent = parse_command(text, is_mentioned, is_dm)
+        intent = parse_command(text, is_mentioned, is_dm, mention_name=self.bot_username)
+        reply = version_info.command_reply(intent[0])
+        if reply is not None:
+            ctx.send(reply)
+            return
 
         if intent[0] == 'ignore':
             return

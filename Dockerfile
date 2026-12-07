@@ -67,6 +67,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY . .
 
+# Build identity is empty for local builds unless supplied explicitly.
+ARG YANKOVID_BUILD_SHA
+ARG YANKOVID_BUILD_RUN_ID
+ARG YANKOVID_BUILD_RUN_ATTEMPT
+ENV YANKOVID_BUILD_SHA=${YANKOVID_BUILD_SHA} \
+    YANKOVID_BUILD_RUN_ID=${YANKOVID_BUILD_RUN_ID} \
+    YANKOVID_BUILD_RUN_ATTEMPT=${YANKOVID_BUILD_RUN_ATTEMPT}
+
 # Create directories for persistence (mapped volumes)
 RUN mkdir -p /app/data /app/archive /app/logs
 
