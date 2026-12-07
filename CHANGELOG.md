@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.1.1
+
+- Build and smoke-test x86 and ARM Docker images in parallel on native runners, then publish both under the existing tags.
+
 ## 1.1.0
 
 - Added matching `about` and `version` replies and a command list in Signal and Rocket.Chat.
