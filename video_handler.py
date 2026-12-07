@@ -461,10 +461,10 @@ def find_subtitle_file(directory, video_filename_base):
         
     return selected
 
-def _ytdlp_version():
+def _ytdlp_version(timeout=30):
     try:
         result = safe_subprocess_run(resolve_ytdlp_cmd() + ['--version'], capture_output=True,
-                                     text=True, encoding='utf-8', timeout=30)
+                                     text=True, encoding='utf-8', timeout=timeout)
         return (result.stdout or "").strip() or None
     except Exception:
         return None

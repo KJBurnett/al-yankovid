@@ -9,6 +9,7 @@ from config import JAVA_HOME, SIGNAL_CLI_PATH, BOT_NUMBER
 
 logger = logging.getLogger("AlYankoVid.SignalManager")
 LAST_SIGNAL_CONFIG_DIR = None
+ACTIVE_SIGNAL_CLI_VERSION = None
 CURRENT_PROCESS = None  # latest signal-cli daemon, so delayed retries survive a restart
 
 # Attachment sends wait for signal-cli's JSON-RPC response so upload failures
@@ -112,7 +113,9 @@ def get_last_signal_config_dir():
 def run_signal_daemon():
     """Runs signal-cli in json-rpc mode."""
     env = _build_signal_env()
+    global ACTIVE_SIGNAL_CLI_VERSION
     signal_version = _get_signal_cli_version(env)
+    ACTIVE_SIGNAL_CLI_VERSION = signal_version
     if signal_version:
         logger.info(f"Using signal-cli version: {signal_version}")
 

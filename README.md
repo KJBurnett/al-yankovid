@@ -89,6 +89,8 @@ Simply press **`Ctrl+C`** in the terminal window. This works on Windows, Mac, an
 ### Commands
 -   **Manual**: Send `Yank {url}` in a DM or Group where the bot is a member.
 -   **Mention**: Just tag `@Al YankoVid` followed by a `{url}` in a group chat.
+-   **About / version**: Send `about` or `version` in a DM, or use a real bot mention followed by either command in a group. Both aliases show the running version, known Git commit and public build URL, available dependency versions, and [release notes](CHANGELOG.md).
+-   **Help**: Send `help` in a DM or after a real bot mention to see the command list. These commands work on Signal and Rocket.Chat.
 -   **Greetings**: Say "Hi Al" or "How are you Al?" to see his whacky responses!
 
 ## Rocket.Chat (optional)
@@ -254,8 +256,8 @@ Merging to `main` automatically builds and publishes `:latest` via GitHub Action
 
 ```bash
 git checkout main && git pull
-git tag v1.0.1
-git push --tags
+git tag "v$(cat VERSION)"
+git push origin "v$(cat VERSION)"
 ```
 
 That's it — GitHub Actions picks up the tag push and handles the rest.

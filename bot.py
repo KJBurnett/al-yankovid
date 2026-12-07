@@ -13,6 +13,7 @@ import queue
 import uuid
 
 import failures
+import version_info
 import video_handler
 import signal_manager
 import personality
@@ -308,14 +309,14 @@ def process_incoming_message(line, process):
                     is_mentioned = False
 
                     for mention in mentions:
-                        if mention.get('number') == BOT_NUMBER or (BOT_UUID and mention.get('uuid') == BOT_UUID):
+                        if (BOT_NUMBER and mention.get('number') == BOT_NUMBER) or (BOT_UUID and mention.get('uuid') == BOT_UUID):
                             is_mentioned = True
                             break
 
                     if not is_mentioned:
                         for r in body_ranges:
                             mention_uuid = r.get('mentionUuid') or r.get('uuid')
-                            if mention_uuid == BOT_UUID or r.get('number') == BOT_NUMBER:
+                            if (BOT_UUID and mention_uuid == BOT_UUID) or (BOT_NUMBER and r.get('number') == BOT_NUMBER):
                                 is_mentioned = True
                                 break
 
@@ -331,6 +332,11 @@ def process_incoming_message(line, process):
                         user_id=user_id,
                         source_id=source_number,
                     )
+
+                    reply = version_info.command_reply(intent[0])
+                    if reply is not None:
+                        ctx.send(reply)
+                        return
 
                     if intent[0] == 'delete':
                         url = intent[1]
