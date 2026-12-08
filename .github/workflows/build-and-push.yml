@@ -2,12 +2,10 @@ name: Build and push Docker image
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
     tags: ['v*']
   schedule:
-    # Weekly rebuild (Mondays 08:00 UTC) so the image always ships the latest
-    # signal-cli. This prevents the bot from silently breaking when Signal makes
-    # server-side changes that require an updated signal-cli.
+    # Refresh upstream dependencies on the weekly build.
     - cron: '0 8 * * 1'
   workflow_dispatch:
 
@@ -16,30 +14,107 @@ permissions:
   packages: write
 
 jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-
+  build:
+    name: Build and smoke-test ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      BUILD_RUN_ID: ${{ github.repository == 'KJBurnett/al-yankovid' && github.run_id || '' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Set IMAGE_NAME
+      - name: Set image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/al-yankovid" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build once into an OCI archive
         run: |
-          OWNER="${GITHUB_REPOSITORY%%/*}"
-          echo "IMAGE_NAME=ghcr.io/${OWNER,,}/al-yankovid" >> $GITHUB_ENV
+          docker buildx build \
+            --platform "linux/$ARCH" \
+            --provenance=mode=min \
+            --build-arg "YANKOVID_BUILD_SHA=$GITHUB_SHA" \
+            --build-arg "YANKOVID_BUILD_RUN_ID=$BUILD_RUN_ID" \
+            --build-arg "YANKOVID_BUILD_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" \
+            --metadata-file "$RUNNER_TEMP/image.json" \
+            --output "type=oci,dest=$RUNNER_TEMP/image.tar" .
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v2
+      - name: Install image transfer tool
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends skopeo
+          fi
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
+      - name: Smoke-test the built image
+        run: |
+          skopeo --override-os linux --override-arch "$ARCH" copy \
+            "oci-archive:$RUNNER_TEMP/image.tar" docker-daemon:yankovid-smoke:local
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' yankovid-smoke:local)" = "linux/$ARCH"
+          docker run --rm --network none --entrypoint sh yankovid-smoke:local -ec '
+            signal-cli --version
+            yt-dlp --version
+            test -s /app/VERSION
+            ffmpeg -hide_banner -loglevel error \
+              -f lavfi -i color=size=64x64:rate=10:duration=0.5 \
+              -f lavfi -i sine=frequency=1000:duration=0.5 \
+              -c:v libx264 -c:a aac -shortest /tmp/smoke.mp4
+            ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/smoke.mp4 | grep -Fx h264
+            ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 /tmp/smoke.mp4 | grep -Fx aac
+          '
 
-      - name: Login to GHCR
-        uses: docker/login-action@v2
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload the tested archive by digest only
+        run: |
+          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/image.json")"
+          skopeo copy --all --preserve-digests \
+            "oci-archive:$RUNNER_TEMP/image.tar" "docker://$IMAGE_NAME@$digest"
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/digest-$ARCH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    name: Publish both architectures
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Set image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/al-yankovid" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-digest-*
+          path: digests
+          merge-multiple: true
 
       - name: Docker metadata
         id: meta
@@ -52,15 +127,18 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=stable,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
 
-      - name: Build and push image
-        uses: docker/build-push-action@v4
-        with:
-          context: .
-          file: ./Dockerfile
-          build-args: |
-            YANKOVID_BUILD_SHA=${{ github.sha }}
-            YANKOVID_BUILD_RUN_ID=${{ github.repository == 'KJBurnett/al-yankovid' && github.run_id || '' }}
-            YANKOVID_BUILD_RUN_ATTEMPT=${{ github.run_attempt }}
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
+      - name: Publish one index with the existing tags
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          amd64="$(cat digests/digest-amd64)"
+          arm64="$(cat digests/digest-arm64)"
+          [[ "$amd64" =~ ^sha256:[0-9a-f]{64}$ && "$arm64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$amd64" != "$arm64" ]]
+          tag_args=()
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] || tag_args+=(--tag "$tag")
+          done <<< "$IMAGE_TAGS"
+          (( ${#tag_args[@]} > 0 ))
+          docker buildx imagetools create "${tag_args[@]}" \
+            "$IMAGE_NAME@$amd64" "$IMAGE_NAME@$arm64"
