@@ -317,7 +317,7 @@ class RocketChatManager:
             for m in mentions
         )
 
-        logger.info(f"RC message from {sender_username} in {rid} (dm={is_dm}, mentioned={is_mentioned}): {text[:80]!r}")
+        logger.info(f"RC message from {sender_username} in {rid} (dm={is_dm}, mentioned={is_mentioned})")
 
         ctx = RocketChatReplyContext(
             manager=self,

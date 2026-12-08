@@ -712,3 +712,14 @@ def test_legacy_stats_entry_without_service_field_reads_clean(tmp_env):
     # No KeyError; service field simply absent (legacy)
     assert "service" not in entry
     assert entry["url"] == "https://x.com"
+
+
+def test_message_log_omits_chat_text(tmp_env, monkeypatch, caplog):
+    import logging
+    rcm = importlib.import_module('rocket_chat_manager')
+    importlib.reload(rcm)
+    mgr, _, _ = _build_manager(monkeypatch, rcm, tmp_env)
+    with caplog.at_level(logging.DEBUG):
+        mgr._on_message(_rc_msg("u1", "alice", "room1", "private family chatter"), "event")
+    assert 'RC message from alice' in caplog.text
+    assert 'private family chatter' not in caplog.text
