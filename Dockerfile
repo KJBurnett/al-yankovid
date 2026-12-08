@@ -41,7 +41,13 @@ ENV PATH=$PATH:$SIGNAL_CLI_HOME/bin
 RUN set -eux; \
     resolved_version="${SIGNAL_CLI_VERSION}"; \
     if [ "${resolved_version}" = "latest" ]; then \
-      resolved_version="$(curl -fsSL https://api.github.com/repos/AsamK/signal-cli/releases/latest | sed -n 's/.*"tag_name": "v\([0-9][^"]*\)".*/\1/p' | head -n1)"; \
+      # GitHub rate limits shared build runners with a 403, which curl --retry ignores.
+      for delay in 15 30 60 120 0; do \
+        resolved_version="$(curl -fsSL https://api.github.com/repos/AsamK/signal-cli/releases/latest | sed -n 's/.*"tag_name": "v\([0-9][^"]*\)".*/\1/p' | head -n1)"; \
+        if [ -n "${resolved_version}" ] || [ "${delay}" = "0" ]; then break; fi; \
+        echo "signal-cli version lookup failed; retrying in ${delay}s." >&2; \
+        sleep "${delay}"; \
+      done; \
     fi; \
     if [ -z "${resolved_version}" ]; then \
       echo "Failed to resolve signal-cli version." >&2; \
