@@ -87,3 +87,14 @@ def test_chat_message_does_not_suggest_update_for_known_causes():
         assert 'update' not in failures.chat_message(failures.STAGE_DOWNLOAD, category).lower()
     assert 'yt-dlp update' in failures.retry_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN)
     assert 'update' not in failures.retry_message(failures.STAGE_DOWNLOAD, failures.RATE_LIMITED)
+
+
+def test_optional_error_quip_keeps_reason_first(monkeypatch):
+    quip = 'The accordion has declined to comment.'
+    monkeypatch.setattr(failures.random, 'randrange', lambda n: 1)
+    base = failures.chat_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN)
+    assert quip not in base
+    monkeypatch.setattr(failures.random, 'randrange', lambda n: 0)
+    assert failures.chat_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN) == f'{base} {quip}'
+    assert quip not in failures.chat_message(failures.STAGE_DOWNLOAD, failures.LOGIN_REQUIRED)
+    assert quip not in failures.retry_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN)
