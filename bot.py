@@ -18,33 +18,27 @@ import video_handler
 import signal_manager
 import personality
 import stats_manager
-import datetime
 from config import BOT_NUMBER, BOT_UUID, LOGS_DIR
+from log_retention import DailyLogHandler
 from transports import YankRequest, SignalReplyContext, UploadRetry, parse_command
 
 # Ensure logs directory exists
 os.makedirs(LOGS_DIR, exist_ok=True)
 
 # Logging Setup
-current_time = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-log_filename = os.path.join(LOGS_DIR, f"alyankovid_{current_time}.log")
-
-# Create a custom handler to force flushing for real-time logging
-class FlushFileHandler(logging.FileHandler):
-    def emit(self, record):
-        super().emit(record)
-        self.flush()
+# One file per day; files expire after log_retention.RETENTION_DAYS.
+file_handler = DailyLogHandler(LOGS_DIR)
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(message)s',
     handlers=[
         logging.StreamHandler(sys.stdout),
-        FlushFileHandler(log_filename, encoding='utf-8')
+        file_handler
     ]
 )
 logger = logging.getLogger("AlYankoVid")
-logger.info(f"Logging to {log_filename}")
+logger.info(f"Logging to {file_handler.baseFilename}")
 
 # Global shutdown event
 shutdown_event = threading.Event()
