@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.2.1
+
+- Image builds now retry the signal-cli version lookup when GitHub refuses it.
+
 ## 1.2.0
 
 - Log files now start fresh each day and are deleted 30 days after their last entry.
