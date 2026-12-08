@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.1.4
+
+- Rocket.Chat upload size limit is now read correctly without admin permissions.
+- Logs no longer include the text of Signal group or Rocket.Chat messages as they arrive.
+- Removed a misleading `BOT_UUID` hint logged when someone else was mentioned.
+- Fixed a shutdown cleanup path that could hide an unexpected error.
+
 ## 1.1.3
 
 - Build and smoke-test x86 and ARM Docker images in parallel on native runners, then publish both under the existing tags.

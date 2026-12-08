@@ -28,11 +28,11 @@ def _make_login_resp(monkeypatch, rcm_module):
 
 
 def _make_settings_resp(monkeypatch, rcm_module, value=104857600):
-    """Patch requests.get so /api/v1/settings/FileUpload_MaxFileSize returns value."""
+    """Patch requests.get so settings.public returns the upload size value."""
     class _Resp:
         status_code = 200
         def raise_for_status(self): pass
-        def json(self): return {"value": value}
+        def json(self): return {"settings": [{"_id": "FileUpload_MaxFileSize", "value": value}]}
 
     monkeypatch.setattr(rcm_module.requests, 'get', lambda *a, **k: _Resp())
 
@@ -104,6 +104,31 @@ def test_fetch_max_upload_returns_mb(tmp_env, monkeypatch):
     mgr, _, _ = _build_manager(monkeypatch, rcm, tmp_env)
     # 100 MB == 104857600 bytes
     assert mgr.max_upload_mb == 100
+
+
+def test_fetch_max_upload_uses_public_settings(tmp_env, monkeypatch):
+    rcm = importlib.import_module('rocket_chat_manager')
+    importlib.reload(rcm)
+    mgr, _, _ = _build_manager(monkeypatch, rcm, tmp_env)
+    urls = []
+
+    class _Resp:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self):
+            return {"settings": [
+                {"_id": "Other_Setting", "value": 1},
+                {"_id": "FileUpload_MaxFileSize", "value": 52428800},
+            ]}
+
+    def _get(url, **kwargs):
+        urls.append(url)
+        return _Resp()
+    monkeypatch.setattr(rcm.requests, 'get', _get)
+
+    mgr._fetch_max_upload()
+    assert urls == ["https://chat.example.com/api/v1/settings.public?_id=FileUpload_MaxFileSize"]
+    assert mgr.max_upload_mb == 50
 
 
 def test_fetch_max_upload_falls_back_on_error(tmp_env, monkeypatch):
@@ -687,3 +712,14 @@ def test_legacy_stats_entry_without_service_field_reads_clean(tmp_env):
     # No KeyError; service field simply absent (legacy)
     assert "service" not in entry
     assert entry["url"] == "https://x.com"
+
+
+def test_message_log_omits_chat_text(tmp_env, monkeypatch, caplog):
+    import logging
+    rcm = importlib.import_module('rocket_chat_manager')
+    importlib.reload(rcm)
+    mgr, _, _ = _build_manager(monkeypatch, rcm, tmp_env)
+    with caplog.at_level(logging.DEBUG):
+        mgr._on_message(_rc_msg("u1", "alice", "room1", "private family chatter"), "event")
+    assert 'RC message from alice' in caplog.text
+    assert 'private family chatter' not in caplog.text

@@ -301,9 +301,6 @@ def process_incoming_message(line, process):
                     group_info = data_message.get('groupInfo')
                     group_id = group_info.get('groupId') if group_info else None
 
-                    if group_id:
-                        logger.info(f"Group message received. mentions={data_message.get('mentions', [])} bodyRanges={data_message.get('bodyRanges', [])} text={message_text[:80]!r}")
-
                     mentions = data_message.get('mentions', [])
                     body_ranges = data_message.get('bodyRanges', [])
                     is_mentioned = False
@@ -320,8 +317,9 @@ def process_incoming_message(line, process):
                                 is_mentioned = True
                                 break
 
-                    if not is_mentioned and (mentions or body_ranges):
-                        logger.info(f"Unmatched mentions (check BOT_UUID config): mentions={mentions} bodyRanges={body_ranges}")
+                    if group_id:
+                        # Never log chat text: most group messages are not for the bot.
+                        logger.info(f"Group message received. mentioned={is_mentioned}")
 
                     is_dm = group_id is None
                     intent = parse_command(message_text, is_mentioned, is_dm)
@@ -527,11 +525,10 @@ def main():
                 else:
                     process.terminate()
 
-            if shutdown_event.is_set():
-                break
-            else:
-                logger.info("Daemon crashed or exited. Restarting in 5 seconds...")
-                time.sleep(5)
+        if shutdown_event.is_set():
+            break
+        logger.info("Daemon crashed or exited. Restarting in 5 seconds...")
+        time.sleep(5)
 
     if rc_manager:
         rc_manager.stop()

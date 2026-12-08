@@ -101,8 +101,13 @@ class RocketChatManager:
 
     def _fetch_max_upload(self):
         try:
-            resp = self._authed_get("/api/v1/settings/FileUpload_MaxFileSize")
-            value = resp.json().get("value")
+            # /settings/:id needs an admin permission; the public list does not.
+            resp = self._authed_get("/api/v1/settings.public?_id=FileUpload_MaxFileSize")
+            value = next(
+                (s.get("value") for s in resp.json().get("settings", [])
+                 if s.get("_id") == "FileUpload_MaxFileSize"),
+                None,
+            )
             if value and int(value) > 0:
                 self.max_upload_mb = int(int(value) / (1024 * 1024))
                 logger.info(f"Max upload size from RC: {self.max_upload_mb} MB")
@@ -312,7 +317,7 @@ class RocketChatManager:
             for m in mentions
         )
 
-        logger.info(f"RC message from {sender_username} in {rid} (dm={is_dm}, mentioned={is_mentioned}): {text[:80]!r}")
+        logger.info(f"RC message from {sender_username} in {rid} (dm={is_dm}, mentioned={is_mentioned})")
 
         ctx = RocketChatReplyContext(
             manager=self,

@@ -1,5 +1,6 @@
 import json
 import importlib
+import logging
 import queue
 import threading
 
@@ -546,3 +547,24 @@ def test_monitor_stderr_logs_update_guidance_once_per_cycle(tmp_env, monkeypatch
     assert called["count"] == 1
     assert daemon_shutdown.is_set()
     assert bot.shutdown_event.is_set()
+
+
+def test_group_message_log_omits_chat_text(tmp_env, fake_process, caplog):
+    bot = importlib.import_module('bot')
+    importlib.reload(bot)
+    msg = {
+        'method': 'receive',
+        'params': {'envelope': {
+            'source': {'uuid': 'u-1', 'number': '+100'},
+            'dataMessage': {
+                'message': 'private family chatter',
+                'groupInfo': {'groupId': 'g-1'},
+                'mentions': [{'uuid': 'someone-else'}],
+            },
+        }},
+    }
+    with caplog.at_level(logging.DEBUG):
+        bot.process_incoming_message(json.dumps(msg), fake_process)
+    assert 'Group message received. mentioned=False' in caplog.text
+    assert 'private family chatter' not in caplog.text
+    assert 'BOT_UUID' not in caplog.text
