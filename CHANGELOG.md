@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.1.4
+
+- Rocket.Chat upload size limit is now read correctly without admin permissions.
+
 ## 1.1.3
 
 - Build and smoke-test x86 and ARM Docker images in parallel on native runners, then publish both under the existing tags.
