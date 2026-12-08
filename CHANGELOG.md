@@ -1,5 +1,9 @@
 # Release notes
 
+## 1.1.2
+
+- Added new chat quips for downloads, big-file compression, and batches, plus an occasional aside after unexplained errors.
+
 ## 1.1.0
 
 - Added matching `about` and `version` replies and a command list in Signal and Rocket.Chat.

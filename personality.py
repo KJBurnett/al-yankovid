@@ -28,6 +28,10 @@ AL_CONVERSATIONAL_RESPONSES = [
 ]
 
 AL_QUIPS = [
+    "Here’s your video! I’ve included absolutely no recipe blog beforehand.",
+    "Fresh MP4. Careful, the corners are still warm!",
+    "This concludes the portion of the evening where you had to click a link.",
+    "Behold! The internet, in leftovers form.",
     "Cue the cinematic magic!",
     "Streaming questionably to a signal chat near you!",
     "I've polished the accordion and synced the frames. Here it is!",
@@ -81,6 +85,9 @@ AL_QUIPS = [
 ]
 
 AL_ACK_QUIPS = [
+    "One video coming up! That folding chair you heard? That’s the entire orchestra taking its seat.",
+    "I put on my good Hawaiian shirt for this download!",
+    "Going in! If I’m not back in thirty seconds, assume the video is long.",
     "Yanking your video, please wait... I'm winding up the digital accordion!",
     "Hold your accordions! I'm squeezing the bits through the bellows!",
     "Polishing the pixels and greasing the gears... Al is on the case!",
@@ -201,8 +208,17 @@ def get_tie_quip(names_list):
     names_str = " and ".join([", ".join(names_list[:-1]), names_list[-1]]) if len(names_list) > 2 else " and ".join(names_list)
     return random.choice(AL_TIE_QUIPS).format(names=names_str)
 
+AL_HEAVY_COMPRESSION_QUIPS = [
+    "This is bonkers! This is a big file, this will take me a bit more time to compress! *accordion wheeze*",
+    "This one won’t fit through the mail slot. I’m compressing it.",
+    "It won’t fit. FFmpeg, take the legs off the couch!",
+    "The file packed for a two-week vacation. I’m getting it down to a carry-on!",
+]
+
+
 def get_heavy_compression_quip():
-    return "This is bonkers! This is a big file, this will take me a bit more time to compress! *accordion wheeze*"
+    return random.choice(AL_HEAVY_COMPRESSION_QUIPS)
+
 
 AL_STORAGE_LEADER_QUIPS = [
     "Woah, {name}! You're hoarding so many bytes, you might need a digital warehouse! 🏗️",
@@ -221,6 +237,7 @@ def get_storage_leader_quip(name):
     return random.choice(AL_STORAGE_LEADER_QUIPS).format(name=name)
 
 AL_BATCH_ACK_QUIPS = [
+    "{count} links?! Good thing I wore my bulk-download slacks.",
     "I see you want to yank {count} videos — hold onto your accordion, here we go!",
     "Oh boy, {count} videos?! My digital bellows are trembling with excitement!",
     "Buckle up! You've got {count} videos in the queue — I'm already warming up the polka!",
@@ -232,6 +249,7 @@ AL_BATCH_ACK_QUIPS = [
 ]
 
 AL_BATCH_COMPLETE_QUIPS = [
+    "Ladies and gentlemen, the accordion has filed its report! Here’s what made it through:",
     "Batch yank complete! Here's the final accordion report:",
     "All done! Your video buffet has been served:",
     "The digital accordion has played its last note for this batch! Results:",
