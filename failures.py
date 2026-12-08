@@ -7,6 +7,7 @@ login and unsupported-site failures, which a second try cannot fix. A yt-dlp
 update runs before that retry only when the cause is unknown, since login,
 rate-limit, TLS and unsupported-site failures are not fixed by updating.
 """
+import random
 import re
 
 # Stages of a yank, in order.
@@ -118,7 +119,10 @@ def chat_message(stage, category):
     """Weird Al's reply for a failure: the stage and the reason, nothing raw."""
     phrase = _STAGE_PHRASES.get(stage, "on my end")
     reason = _REASONS.get(category, _REASONS[UNKNOWN])
-    return f"Yikes, I hit a snag {phrase}! {reason}"
+    message = f"Yikes, I hit a snag {phrase}! {reason}"
+    if category == UNKNOWN and random.randrange(4) == 0:
+        message += " The accordion has declined to comment."
+    return message
 
 
 def retry_message(stage, category=UNKNOWN):

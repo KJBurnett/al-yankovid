@@ -1,8 +1,12 @@
 # Release notes
 
-## 1.1.1
+## 1.1.3
 
 - Build and smoke-test x86 and ARM Docker images in parallel on native runners, then publish both under the existing tags.
+
+## 1.1.2
+
+- Added new chat quips for downloads, big-file compression, and batches, plus an occasional aside after unexplained errors.
 
 ## 1.1.0
 
