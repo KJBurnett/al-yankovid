@@ -85,6 +85,7 @@ AL_QUIPS = [
     "Your video has arrived. Please sign here, here, and on the ferret.",
     "I watched it first to make sure it was safe. Then twice more, for safety.",
     "No ferrets were harmed. One was promoted.",
+    "A ferret named Harvey has reviewed your video. He gave it one sunflower seed.",
 ]
 
 AL_ACK_QUIPS = [
@@ -107,7 +108,7 @@ AL_ACK_QUIPS = [
     "Mixing the secret sauce of parodies and pixels!",
     "Calculating the optimal accordion-to-video ratio... download in progress!",
     "Charging the flux capacitor with pure polka power!",
-    "The digital hamsters are pedaling as fast as they can! Go, boys, go!",
+    "The digital ferrets are pedaling as fast as they can! Go, boys, go!",
     "Scanning for any signs of boringness... Download blocked? Just kidding, it's coming!",
     "Opening the digital tool-belt... where's my wrench? And my rubber chicken?",
     "Preparing the cinematic spatula to flip these frames into your chat!",
@@ -126,6 +127,8 @@ AL_ACK_QUIPS = [
     "Converting boring data into Al-certified gold!",
     "Hang on, I have to move the accordion to get to the computer.",
     "I told the ferrets it was urgent. They're putting on their little vests.",
+    "The ferrets run the server. I just play accordion.",
+    "The ferrets aren't speaking to each other. Your video may arrive in two halves.",
 ]
 
 AL_ERROR_RESPONSES = [
@@ -258,7 +261,7 @@ AL_BATCH_ACK_QUIPS = [
     "Buckle up! You've got {count} videos in the queue — I'm already warming up the polka!",
     "{count} videos?! It's like Christmas morning at the digital accordion factory!",
     "A batch of {count}?! I'll need a bigger Hawaiian shirt. Starting the party!",
-    "Well slap my spandex! {count} videos coming right up — the hamsters are pedaling!",
+    "Well slap my spandex! {count} videos coming right up — the ferrets are pedaling!",
     "I see {count} URLs and I am NOT afraid. Let's gooo!",
     "{count} whole videos? My curls are bouncing with anticipation!",
 ]
