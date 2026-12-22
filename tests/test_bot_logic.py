@@ -270,6 +270,7 @@ def test_handle_video_request_failure_paths(tmp_env, fake_process, monkeypatch, 
                        upload_limit_mb=None, service=None):
         raise vh.DownloadError('download failed')
     monkeypatch.setattr(vh, 'process_video', raise_download)
+    monkeypatch.setattr(importlib.import_module('personality'), 'get_error', lambda: 'JOKE')
     sm = importlib.import_module('stats_manager')
     called = {}
     def fake_log_failure(*a, **k):
@@ -279,8 +280,14 @@ def test_handle_video_request_failure_paths(tmp_env, fake_process, monkeypatch, 
     req = make_signal_req('http://x', group_id='g', user_id='u', source_id='+1')
     bot.handle_video_request(req)
     out = fake_process.stdin.getvalue()
-    assert 'download failed' in out
+    assert r'JOKE\n\ndownload failed' in out  # newlines are JSON-escaped
     assert called.get('failure')
+
+    # No error, but no video either
+    fake_process.stdin = type(fake_process.stdin)()
+    monkeypatch.setattr(vh, 'process_video', lambda url, **k: (None,) * 6 + (True,))
+    bot.handle_video_request(make_signal_req('http://x', group_id='g', user_id='u', source_id='+1'))
+    assert r'JOKE\n\nYikes, I hit a snag' in fake_process.stdin.getvalue()
 
     # Test FileTooLargeError
     fake_process.stdin = type(fake_process.stdin)()  # reset buffer

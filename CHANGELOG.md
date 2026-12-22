@@ -9,6 +9,7 @@
 - Existing archives are not renamed or converted.
 - The "streaming to a chat near you" quip now names the chat it is posting in.
 - Added 15 new quips, mostly for failed downloads and big files.
+- When a video can't be downloaded, the bot now opens with a joke before giving the reason.
 - Signal is now optional: set `SIGNAL_ENABLED=false` to run only Discord, only Rocket.Chat, or both, with no phone number or `signal-cli`.
 - Existing setups need no changes. Signal stays on unless it is explicitly turned off.
 

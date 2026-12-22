@@ -192,6 +192,10 @@ def _send_video(ctx, message, video_path, url, on_encode):
             logger.warning(f"{ctx.service} refused {os.path.basename(path)}; "
                            f"trying again under {ctx.upload_limit_mb():g} MB.")
 
+def _no_video_message(reason):
+    """A joke, then the real reason. Only for failures where no video was saved."""
+    return f"{personality.get_error()}\n\n{reason}"
+
 def handle_video_request(req):
     """Handles a single video archival request."""
     url = req.url
@@ -276,7 +280,7 @@ def handle_video_request(req):
                 success = True
         else:
             logger.warning(f"Failed to process {url}")
-            ctx.send(personality.get_error())
+            ctx.send(_no_video_message(failures.chat_message(failures.STAGE_DOWNLOAD, failures.UNKNOWN)))
             stats_manager.log_failure(user_id, ctx.source_id, url, "Unknown failure (no video path)",
                                       service=ctx.service)
 
@@ -292,7 +296,7 @@ def handle_video_request(req):
     except video_handler.VideoHandlerError as e:
         # Unsupported URL, metadata or download failure: str(e) is the chat-safe reply.
         _log_yank_failure(url, e.stage, e.category, e.detail)
-        ctx.send(str(e))
+        ctx.send(_no_video_message(str(e)))
         stats_manager.log_failure(user_id, ctx.source_id, url, f"{e.stage}/{e.category}",
                                   service=ctx.service)
     except Exception as e:
