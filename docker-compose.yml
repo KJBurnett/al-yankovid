@@ -13,7 +13,8 @@ services:
       # Logs
       - ./logs:/app/logs
     environment:
-      - BOT_NUMBER=${BOT_NUMBER}
+      - SIGNAL_ENABLED=${SIGNAL_ENABLED:-true}
+      - BOT_NUMBER=${BOT_NUMBER:-}
       - SIGNAL_CLI_CONFIG_DIR=/app/data
       - TZ=America/Los_Angeles  # Set your timezone
       - ROCKETCHAT_ENABLED=${ROCKETCHAT_ENABLED:-false}

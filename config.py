@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Configuration Variables
+# Signal came first, so setups that predate this setting must keep it: only an explicit "off" disables it.
+SIGNAL_ENABLED = os.getenv('SIGNAL_ENABLED', '').strip().lower() not in ('0', 'false', 'no', 'off')
 BOT_NUMBER = os.getenv('BOT_NUMBER', '+1234567890')
 BOT_UUID = os.getenv('BOT_UUID', '')
 JAVA_HOME = os.getenv('JAVA_HOME', 'C:\\Path\\To\\Java')

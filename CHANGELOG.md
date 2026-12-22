@@ -7,6 +7,8 @@
 - Videos too long to look decent at that size are archived, and the bot explains why it did not send them.
 - If a video is archived but sending it fails, the next Yank reuses the archived file.
 - Existing archives are not renamed or converted.
+- Signal is now optional: set `SIGNAL_ENABLED=false` to run only Discord, only Rocket.Chat, or both, with no phone number or `signal-cli`.
+- Existing setups need no changes. Signal stays on unless it is explicitly turned off.
 
 ## 1.2.1
 

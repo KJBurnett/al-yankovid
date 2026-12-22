@@ -130,12 +130,12 @@ class DiscordManager:
                 return  # closed on purpose
             except discord.LoginFailure:
                 logger.error("Discord rejected DISCORD_BOT_TOKEN. Reset the token in the Developer Portal, "
-                             "update the setting, and restart. Other chats continue.")
+                             "update the setting, and restart. Discord stays off until then.")
                 return
             except discord.PrivilegedIntentsRequired:
                 logger.error("DISCORD_MESSAGE_CONTENT is on, but Message Content Intent is off on the Bot page "
                              "of the Developer Portal. Turn it on there, or turn the setting off, and restart. "
-                             "Other chats continue.")
+                             "Discord stays off until then.")
                 return
             except Exception as e:
                 delay = RECONNECT_DELAYS_SECONDS[min(failures, len(RECONNECT_DELAYS_SECONDS) - 1)]

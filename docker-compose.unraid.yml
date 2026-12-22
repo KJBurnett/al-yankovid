@@ -10,7 +10,8 @@ services:
     # Run the container as the host UID/GID to avoid permission issues on UnRAID
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
-      - BOT_NUMBER=${BOT_NUMBER}
+      - SIGNAL_ENABLED=${SIGNAL_ENABLED:-true}
+      - BOT_NUMBER=${BOT_NUMBER:-}
       - SIGNAL_CLI_CONFIG_DIR=/app/data
       - TZ=${TZ:-UTC}
       - PUID=${PUID:-1000}

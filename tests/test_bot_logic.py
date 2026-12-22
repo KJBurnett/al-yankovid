@@ -4,6 +4,8 @@ import logging
 import queue
 import threading
 
+import pytest
+
 from transports import YankRequest, SignalReplyContext
 
 
@@ -625,3 +627,57 @@ def test_video_too_long_for_chat_is_still_archived(tmp_env, monkeypatch, tmp_pat
     bot.handle_video_request(req)
     assert archived == [video]
     assert "Discord's 20 MB limit" in messages[-1]
+
+
+def _start_main(monkeypatch, signal=False, discord=False, discord_error=None):
+    """Prepare main() with fake chats; returns the bot module and a list of what starts."""
+    import sys
+    import types
+    import config
+
+    bot = importlib.reload(importlib.import_module('bot'))
+    started = []
+
+    class FakeDiscord:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            if discord_error:
+                raise discord_error
+            started.append('discord')
+            bot.shutdown_event.set()
+
+        def stop(self):
+            started.append('discord stopped')
+
+    monkeypatch.setitem(sys.modules, 'discord_manager', types.SimpleNamespace(DiscordManager=FakeDiscord))
+    monkeypatch.setattr(config, 'SIGNAL_ENABLED', signal)
+    monkeypatch.setattr(config, 'ROCKETCHAT_ENABLED', False)
+    monkeypatch.setattr(config, 'DISCORD_ENABLED', discord)
+    monkeypatch.setattr(bot, 'worker_thread', lambda: None)
+    monkeypatch.setattr(bot, 'run_signal', lambda: started.append('signal'))
+    monkeypatch.setattr(bot.video_handler, '_ytdlp_version', lambda *a, **k: '1')
+    monkeypatch.setattr(bot.video_handler, 'resolve_ytdlp_cmd', lambda: ['yt-dlp'])
+    return bot, started
+
+
+def test_main_runs_discord_without_signal(tmp_env, monkeypatch):
+    bot, started = _start_main(monkeypatch, discord=True)
+    bot.main()
+    assert started == ['discord', 'discord stopped']
+
+
+def test_main_keeps_signal_running_when_discord_fails(tmp_env, monkeypatch):
+    bot, started = _start_main(monkeypatch, signal=True, discord=True, discord_error=ValueError('no token'))
+    bot.main()
+    assert started == ['signal']
+
+
+@pytest.mark.parametrize('discord', [False, True])
+def test_main_exits_when_no_chat_can_run(tmp_env, monkeypatch, discord):
+    bot, started = _start_main(monkeypatch, discord=discord, discord_error=ValueError('no token'))
+    with pytest.raises(SystemExit) as error:
+        bot.main()
+    assert error.value.code == 1
+    assert started == []

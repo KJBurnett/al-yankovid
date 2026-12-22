@@ -1,6 +1,6 @@
-# Al YankoVid - Signal Video Bot 🪗🎭
+# Al YankoVid - Video Bot for Signal, Rocket.Chat, and Discord 🪗🎭
 
-A whacky Signal bot that listens for `Yank {url}` commands or `@mentions`, downloads the video using `yt-dlp`, optimizes it for Signal/iOS with `ffmpeg`, and pops it back into the chat with a "Weird Al" inspired quip!
+A whacky chat bot that listens for `Yank {url}` commands or `@mentions`, downloads the video using `yt-dlp`, optimizes it for mobile with `ffmpeg`, and pops it back into the chat with a "Weird Al" inspired quip!
 
 ## Features
 - **Fast Downloading**: Uses `yt-dlp` to pull from almost any site.
@@ -11,9 +11,35 @@ A whacky Signal bot that listens for `Yank {url}` commands or `@mentions`, downl
 - **Resilient**: Auto-restarts if the Signal daemon crashes.
 
 ## Prerequisites
-- **Java 25+**: Required for current `signal-cli` releases (e.g., `v0.14.2`).
+- **Java 25+** (Signal only): Required for current `signal-cli` releases (e.g., `v0.14.2`).
 - **FFmpeg**: Required for video optimization.
 - **Python 3.11+**: For the bot logic.
+
+## Choosing your chats
+
+Each chat has its own switch. Use any combination, with at least one on.
+
+| Chat | Setting | Default | Setup |
+|---|---|---|---|
+| Signal | `SIGNAL_ENABLED` | `true` | [Signal-cli Setup](#4-signal-cli-setup-important) |
+| Rocket.Chat | `ROCKETCHAT_ENABLED` | `false` | [Rocket.Chat](#rocketchat-optional) |
+| Discord | `DISCORD_ENABLED` | `false` | [Discord](#discord-optional) |
+
+With `SIGNAL_ENABLED=false`, Al needs no phone number, Java, or `signal-cli`, so skip setup steps 3 and 4. For example, Discord only:
+
+```bash
+docker run -d --name al-yankovid --restart unless-stopped \
+  -e SIGNAL_ENABLED=false \
+  -e DISCORD_ENABLED=true \
+  -e DISCORD_BOT_TOKEN \
+  -e DISCORD_ALLOWED_USER_IDS=123456789012345678 \
+  -v ./data:/app/data -v ./archive:/app/archive -v ./logs:/app/logs \
+  ghcr.io/kjburnett/al-yankovid:latest
+```
+
+`-e DISCORD_BOT_TOKEN` with no value passes the token from your shell, which keeps it out of the command.
+
+Updating from an older version needs no changes: Signal stays on unless you turn it off.
 
 ## Setup
 
@@ -142,7 +168,7 @@ Multi-URL batches work the same as on Signal: list several URLs in one message f
 
 ## Discord (optional)
 
-Al can also run as a Discord bot in the same process. Signal still has to be set up; Discord is an addition, not a replacement.
+Al can run as a Discord bot, alone or alongside Signal and Rocket.Chat.
 
 ### 1. Create the Discord app
 
@@ -186,7 +212,7 @@ Long videos cannot look decent in 20 MB. Past roughly 7 minutes, Al archives the
 ---
 
 ## Structure
--   `bot.py`: Main entry point and message router (Signal + optional Rocket.Chat and Discord).
+-   `bot.py`: Main entry point and message router (starts whichever chats are enabled).
 -   `transports.py`: `YankRequest`, the per-chat reply contexts, `parse_command`.
 -   `commands.py`: Carries out parsed commands for every chat.
 -   `discord_manager.py`: Discord listener, `/yank` command, and sender.

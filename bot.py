@@ -428,56 +428,8 @@ def monitor_stderr(process, daemon_shutdown):
                     shutdown_event.set()
                     break
 
-def main():
-    import config as _config
-
-    # Worker thread is started once; it no longer holds a reference to the Signal process
-    t_worker = threading.Thread(target=worker_thread, daemon=True)
-    t_worker.start()
-
-    # Start Rocket.Chat manager if enabled
-    rc_manager = None
-    if _config.ROCKETCHAT_ENABLED:
-        try:
-            from rocket_chat_manager import RocketChatManager
-            rc_manager = RocketChatManager(
-                url=_config.ROCKETCHAT_URL,
-                username=_config.ROCKETCHAT_USERNAME,
-                password=_config.ROCKETCHAT_PASSWORD,
-                bot_username=_config.ROCKETCHAT_BOT_USERNAME,
-                request_queue=request_queue,
-                shutdown_event=shutdown_event,
-                batch_state=batch_state,
-                batch_state_lock=batch_state_lock,
-            )
-            rc_manager.start()
-            logger.info("Rocket.Chat manager started.")
-        except Exception as e:
-            logger.error(f"Rocket.Chat startup failed (Signal-only mode continues): {e}", exc_info=True)
-            rc_manager = None
-
-    # Start Discord manager if enabled
-    discord_manager = None
-    if _config.DISCORD_ENABLED:
-        try:
-            from discord_manager import DiscordManager
-            discord_manager = DiscordManager(
-                token=_config.DISCORD_BOT_TOKEN,
-                allowed_user_ids=_config.DISCORD_ALLOWED_USER_IDS,
-                message_content=_config.DISCORD_MESSAGE_CONTENT,
-                request_queue=request_queue,
-                shutdown_event=shutdown_event,
-                batch_state=batch_state,
-                batch_state_lock=batch_state_lock,
-            )
-            discord_manager.start()
-        except Exception as e:
-            logger.error(f"Discord startup failed (other chats continue): {e}", exc_info=True)
-            discord_manager = None
-
-    logger.info(f"Python {sys.version.split()[0]}; yt-dlp {video_handler._ytdlp_version() or '(version unknown)'} "
-                f"via {video_handler.resolve_ytdlp_cmd()}")
-
+def run_signal():
+    """Keep the Signal daemon running and handle its messages until shutdown."""
     while not shutdown_event.is_set():
         logger.info("Starting Al YankoVid...")
         process = signal_manager.run_signal_daemon()
@@ -522,6 +474,71 @@ def main():
             break
         logger.info("Daemon crashed or exited. Restarting in 5 seconds...")
         time.sleep(5)
+
+def main():
+    import config as _config
+
+    if not (_config.SIGNAL_ENABLED or _config.ROCKETCHAT_ENABLED or _config.DISCORD_ENABLED):
+        logger.error("No chat is enabled. Set at least one of SIGNAL_ENABLED, ROCKETCHAT_ENABLED, "
+                     "or DISCORD_ENABLED to true.")
+        sys.exit(1)
+
+    # Worker thread is started once; it no longer holds a reference to the Signal process
+    t_worker = threading.Thread(target=worker_thread, daemon=True)
+    t_worker.start()
+
+    # Start Rocket.Chat manager if enabled
+    rc_manager = None
+    if _config.ROCKETCHAT_ENABLED:
+        try:
+            from rocket_chat_manager import RocketChatManager
+            rc_manager = RocketChatManager(
+                url=_config.ROCKETCHAT_URL,
+                username=_config.ROCKETCHAT_USERNAME,
+                password=_config.ROCKETCHAT_PASSWORD,
+                bot_username=_config.ROCKETCHAT_BOT_USERNAME,
+                request_queue=request_queue,
+                shutdown_event=shutdown_event,
+                batch_state=batch_state,
+                batch_state_lock=batch_state_lock,
+            )
+            rc_manager.start()
+            logger.info("Rocket.Chat manager started.")
+        except Exception as e:
+            logger.error(f"Rocket.Chat startup failed (other chats continue): {e}", exc_info=True)
+            rc_manager = None
+
+    # Start Discord manager if enabled
+    discord_manager = None
+    if _config.DISCORD_ENABLED:
+        try:
+            from discord_manager import DiscordManager
+            discord_manager = DiscordManager(
+                token=_config.DISCORD_BOT_TOKEN,
+                allowed_user_ids=_config.DISCORD_ALLOWED_USER_IDS,
+                message_content=_config.DISCORD_MESSAGE_CONTENT,
+                request_queue=request_queue,
+                shutdown_event=shutdown_event,
+                batch_state=batch_state,
+                batch_state_lock=batch_state_lock,
+            )
+            discord_manager.start()
+        except Exception as e:
+            logger.error(f"Discord startup failed (other chats continue): {e}", exc_info=True)
+            discord_manager = None
+
+    logger.info(f"Python {sys.version.split()[0]}; yt-dlp {video_handler._ytdlp_version() or '(version unknown)'} "
+                f"via {video_handler.resolve_ytdlp_cmd()}")
+
+    if _config.SIGNAL_ENABLED:
+        run_signal()
+    elif rc_manager or discord_manager:
+        logger.info("Signal is off (SIGNAL_ENABLED=false).")
+        while not shutdown_event.wait(1):
+            pass
+    else:
+        logger.error("Signal is off and no other chat could start. See the errors above.")
+        sys.exit(1)
 
     if rc_manager:
         rc_manager.stop()
