@@ -2,7 +2,7 @@
 
 ## 1.3.0
 
-- Added optional Discord support: mention the bot in a server, message it directly, or use `/yank` in any chat, including DMs with friends. It is off by default and limited to approved user IDs.
+- Added optional Discord support: mention the bot in a server, message it directly, or use `/yank` in any chat, including DMs with friends. It is off by default and limited to the users and servers you approve.
 - Videos over a chat's upload limit (20 MB on Discord) are now sent as a smaller copy, while the archive keeps the full-quality version. Copies are saved beside the original and reused.
 - Videos too long to look decent at that size are archived, and the bot explains why it did not send them.
 - If a video is archived but sending it fails, the next Yank reuses the archived file.

@@ -47,14 +47,14 @@ class InteractionTarget:
     channel_id: int
 
 
-def parse_user_ids(value):
+def parse_ids(value, setting):
     ids = set()
     for item in value.split(","):
         item = item.strip()
         if item.isdecimal():
             ids.add(int(item))
         elif item:
-            logger.warning("Ignoring an entry in DISCORD_ALLOWED_USER_IDS that is not a numeric user ID.")
+            logger.warning(f"Ignoring an entry in {setting} that is not a numeric ID.")
     return ids
 
 
@@ -86,10 +86,11 @@ def unwrap_links(text):
 
 
 class DiscordManager:
-    def __init__(self, token, allowed_user_ids, message_content,
+    def __init__(self, token, allowed_user_ids, allowed_server_ids, message_content,
                  request_queue, shutdown_event, batch_state, batch_state_lock):
         self._token = token
-        self._allowed_user_ids = parse_user_ids(allowed_user_ids)
+        self._allowed_user_ids = parse_ids(allowed_user_ids, "DISCORD_ALLOWED_USER_IDS")
+        self._allowed_server_ids = parse_ids(allowed_server_ids, "DISCORD_ALLOWED_SERVER_IDS")
         self._message_content = message_content
         self._request_queue = request_queue
         self._shutdown_event = shutdown_event
@@ -105,9 +106,9 @@ class DiscordManager:
     def start(self):
         if not self._token:
             raise ValueError("DISCORD_ENABLED is on but DISCORD_BOT_TOKEN is empty")
-        if not self._allowed_user_ids:
-            logger.warning("DISCORD_ALLOWED_USER_IDS is empty, so nobody can use the bot on Discord. "
-                           "Message or mention it to see your user ID in this log.")
+        if not self._allowed_user_ids and not self._allowed_server_ids:
+            logger.warning("DISCORD_ALLOWED_USER_IDS and DISCORD_ALLOWED_SERVER_IDS are both empty, so nobody "
+                           "can use the bot on Discord. Message or mention it to see your user ID in this log.")
         threading.Thread(target=lambda: asyncio.run(self._run()), daemon=True, name="discord").start()
 
     def stop(self):
@@ -168,7 +169,8 @@ class DiscordManager:
 
         @client.event
         async def on_ready():
-            logger.info(f"Discord connected as {client.user} in {len(client.guilds)} server(s).")
+            servers = ", ".join(f"{g.name} ({g.id})" for g in client.guilds) or "none"
+            logger.info(f"Discord connected as {client.user}. Servers: {servers}")
 
         @client.event
         async def on_message(message):
@@ -179,6 +181,10 @@ class DiscordManager:
     # ------------------------------------------------------------------
     # Incoming
     # ------------------------------------------------------------------
+
+    def _is_allowed(self, user_id, server_id):
+        """Approved users may use the bot anywhere; everyone may in an approved server."""
+        return user_id in self._allowed_user_ids or server_id in self._allowed_server_ids
 
     def _normalize(self, message):
         """Return (text, mentioned), with mentions of the bot written as "@Al YankoVid"."""
@@ -198,9 +204,9 @@ class DiscordManager:
         is_dm = message.guild is None
         intent = parse_command(text, mentioned, is_dm)
 
-        if message.author.id not in self._allowed_user_ids:
+        if not self._is_allowed(message.author.id, None if is_dm else message.guild.id):
             if mentioned or is_dm:
-                logger.info(f"Ignoring Discord user {message.author.id}: not in DISCORD_ALLOWED_USER_IDS.")
+                logger.info(f"Ignoring Discord user {message.author.id}: neither the user nor the server is allowed.")
             return
         if intent[0] == "ignore":
             return
@@ -217,9 +223,9 @@ class DiscordManager:
         await self._dispatch(intent, ctx)
 
     async def _on_yank_command(self, interaction, url):
-        if interaction.user.id not in self._allowed_user_ids:
+        if not self._is_allowed(interaction.user.id, interaction.guild_id):
             logger.info(f"Refusing /yank from Discord user {interaction.user.id}: "
-                        "not in DISCORD_ALLOWED_USER_IDS.")
+                        "neither the user nor the server is allowed.")
             await interaction.response.send_message(NOT_ALLOWED_MESSAGE, ephemeral=True)
             return
         intent = parse_command("Yank " + unwrap_links(url), False, False)

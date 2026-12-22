@@ -516,6 +516,7 @@ def main():
             discord_manager = DiscordManager(
                 token=_config.DISCORD_BOT_TOKEN,
                 allowed_user_ids=_config.DISCORD_ALLOWED_USER_IDS,
+                allowed_server_ids=_config.DISCORD_ALLOWED_SERVER_IDS,
                 message_content=_config.DISCORD_MESSAGE_CONTENT,
                 request_queue=request_queue,
                 shutdown_event=shutdown_event,

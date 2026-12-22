@@ -187,10 +187,13 @@ To find your user ID, turn on **Developer Mode** in Discord's advanced settings,
 |---|---|---|
 | `DISCORD_ENABLED` | `false` | Turns the Discord bot on |
 | `DISCORD_BOT_TOKEN` | empty | Bot token (never commit it) |
-| `DISCORD_ALLOWED_USER_IDS` | empty | Comma-separated user IDs that may use the bot. Empty means nobody |
+| `DISCORD_ALLOWED_USER_IDS` | empty | Comma-separated user IDs that may use the bot anywhere, including DMs |
+| `DISCORD_ALLOWED_SERVER_IDS` | empty | Comma-separated server IDs where every member may use the bot, in that server only |
 | `DISCORD_MESSAGE_CONTENT` | `false` | React to `Yank <url>` without a mention. Needs Message Content Intent |
 
-Restart the bot and look for `Discord connected as ...` in the log. A wrong token or missing intent is logged and stops only the Discord side.
+If both ID lists are empty, nobody can use the bot.
+
+Restart the bot and look for `Discord connected as ...` in the log. That line also lists the ID of each server the bot is in. A wrong token or missing intent is logged and stops only the Discord side.
 
 ### 3. Use it
 

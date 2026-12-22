@@ -12,13 +12,14 @@ import discord_manager as dm
 from transports import UploadTooLargeError
 
 BOT_ID, USER_ID, STRANGER_ID, CHANNEL_ID = 999, 42, 13, 7
+SERVER_ID, OPEN_SERVER_ID = 100, 200
 URL = "https://example.com/v"
 MB = 1024 * 1024
 
 
 @pytest.fixture
 def manager():
-    m = dm.DiscordManager("token", str(USER_ID), True, queue.Queue(), threading.Event(), {}, threading.Lock())
+    m = dm.DiscordManager("token", str(USER_ID), str(OPEN_SERVER_ID), True, queue.Queue(), threading.Event(), {}, threading.Lock())
     m.channel = SimpleNamespace(send=AsyncMock())
     m._client = SimpleNamespace(user=SimpleNamespace(id=BOT_ID),
                                 get_partial_messageable=lambda channel_id: m.channel)
@@ -35,17 +36,19 @@ def run(manager, coro):
     return asyncio.run_coroutine_threadsafe(coro, manager._loop).result(timeout=5)
 
 
-def make_message(content, author_id=USER_ID, in_server=True, limit_mb=10, bot=False):
-    guild = SimpleNamespace(filesize_limit=limit_mb * MB,
+def make_message(content, author_id=USER_ID, in_server=True, limit_mb=10, bot=False,
+                 server_id=SERVER_ID):
+    guild = SimpleNamespace(id=server_id, filesize_limit=limit_mb * MB,
                             self_role=SimpleNamespace(mention="<@&555>")) if in_server else None
     return SimpleNamespace(content=content, guild=guild, webhook_id=None,
                            author=SimpleNamespace(id=author_id, name="kyler", bot=bot),
                            channel=SimpleNamespace(id=CHANNEL_ID))
 
 
-def make_interaction(user_id=USER_ID, expired=False):
+def make_interaction(user_id=USER_ID, expired=False, server_id=None):
     return SimpleNamespace(
-        user=SimpleNamespace(id=user_id, name="kyler"), channel_id=CHANNEL_ID, filesize_limit=20 * MB,
+        user=SimpleNamespace(id=user_id, name="kyler"), channel_id=CHANNEL_ID, guild_id=server_id,
+        filesize_limit=20 * MB,
         response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
         edit_original_response=AsyncMock(), is_expired=lambda: expired)
 
@@ -73,11 +76,19 @@ def test_messages_that_queue_a_yank(manager, content, in_server):
     make_message(f"look at {URL}"),
     make_message(f"<@{BOT_ID}> {URL}", bot=True),
     make_message(f"<@{BOT_ID}> {URL}", author_id=STRANGER_ID),
+    make_message(URL, author_id=STRANGER_ID, in_server=False),
 ])
 def test_messages_that_are_ignored(manager, message):
     run(manager, manager._on_message(message))
     assert manager._request_queue.empty()
     manager.channel.send.assert_not_called()
+
+
+def test_everyone_can_use_the_bot_in_an_allowed_server(manager):
+    run(manager, manager._on_message(
+        make_message(f"Yank {URL}", author_id=STRANGER_ID, server_id=OPEN_SERVER_ID)))
+    run(manager, manager._on_yank_command(make_interaction(STRANGER_ID, server_id=OPEN_SERVER_ID), URL))
+    assert manager._request_queue.qsize() == 2
 
 
 def test_boosted_server_raises_the_limit(manager):
@@ -163,7 +174,7 @@ def test_long_text_is_split_and_links_have_no_preview(manager):
 
 
 def test_bad_allowlist_entries_are_skipped():
-    assert dm.parse_user_ids("42, kyler,,7 ") == {42, 7}
+    assert dm.parse_ids("42, kyler,,7 ", "SETTING") == {42, 7}
 
 
 @pytest.mark.parametrize("error, setting", [
@@ -172,7 +183,7 @@ def test_bad_allowlist_entries_are_skipped():
 ])
 def test_setup_mistakes_stop_only_discord(caplog, error, setting):
     shutdown = threading.Event()
-    m = dm.DiscordManager("secret-token", "42", True, queue.Queue(), shutdown, {}, threading.Lock())
+    m = dm.DiscordManager("secret-token", "42", "", True, queue.Queue(), shutdown, {}, threading.Lock())
     client = MagicMock()
     client.__aenter__ = AsyncMock()
     client.__aexit__ = AsyncMock(return_value=False)
@@ -186,7 +197,7 @@ def test_setup_mistakes_stop_only_discord(caplog, error, setting):
 
 
 def test_yank_command_works_in_servers_and_private_chats():
-    m = dm.DiscordManager("t", "42", False, queue.Queue(), threading.Event(), {}, threading.Lock())
+    m = dm.DiscordManager("t", "42", "", False, queue.Queue(), threading.Event(), {}, threading.Lock())
 
     async def payload():
         client = m._build_client()
