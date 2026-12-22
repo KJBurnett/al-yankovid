@@ -85,7 +85,7 @@ AL_QUIPS = [
     "Your video has arrived. Please sign here, here, and on the ferret.",
     "I watched it first to make sure it was safe. Then twice more, for safety.",
     "No ferrets were harmed. One was promoted.",
-    "A ferret named Harvey has reviewed your video. He gave it one sunflower seed.",
+    "Harvey the hamster has reviewed your video. The ferrets asked him not to.",
 ]
 
 AL_ACK_QUIPS = [
