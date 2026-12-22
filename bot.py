@@ -227,7 +227,7 @@ def handle_video_request(req):
         video_path, title, description, metadata_path, sub_path, extractor_service, has_audio = video_data
 
         if video_path and os.path.exists(video_path):
-            quip = personality.get_quip()
+            quip = personality.get_quip(service_label(ctx.service))
             msg_parts = [quip]
 
             if extractor_service == 'TikTok':

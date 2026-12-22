@@ -68,7 +68,7 @@ def test_handle_video_request_success_path(tmp_env, fake_process, monkeypatch, t
 
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
 
     sm = importlib.import_module('stats_manager')
     called = {}
@@ -113,7 +113,7 @@ def _upload_failure_setup(monkeypatch, tmp_path, fake_process, fail_rounds):
                         lambda url, **k: (str(v), 'T', 'D', None, None, 'Instagram', True))
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
     monkeypatch.setattr(pers, 'get_batch_complete', lambda: 'BATCH_DONE')
     sm = importlib.import_module('stats_manager')
     calls = {'archive': 0, 'failure': 0}
@@ -249,7 +249,7 @@ def test_handle_video_request_mentions_silent_video(tmp_env, fake_process, monke
 
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
 
     sm = importlib.import_module('stats_manager')
     monkeypatch.setattr(sm, 'log_archive', lambda *a, **k: None)
@@ -462,7 +462,7 @@ def test_handle_video_request_records_success_in_batch(tmp_env, fake_process, mo
 
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
     monkeypatch.setattr(pers, 'get_batch_complete', lambda: 'BATCH_DONE')
     sm = importlib.import_module('stats_manager')
     monkeypatch.setattr(sm, 'log_archive', lambda *a, **k: None)

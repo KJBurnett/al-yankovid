@@ -33,7 +33,7 @@ AL_QUIPS = [
     "This concludes the portion of the evening where you had to click a link.",
     "Behold! The internet, in leftovers form.",
     "Cue the cinematic magic!",
-    "Streaming questionably to a signal chat near you!",
+    "Streaming questionably to a {service} chat near you!",
     "I've polished the accordion and synced the frames. Here it is!",
     "Another masterpiece, plucked from the digital void!",
     "Hot and ready, like a fresh sourdough pizza!",
@@ -143,8 +143,8 @@ def get_greeting():
 def get_conversational():
     return random.choice(AL_CONVERSATIONAL_RESPONSES)
 
-def get_quip():
-    return random.choice(AL_QUIPS)
+def get_quip(service):
+    return random.choice(AL_QUIPS).format(service=service)
 
 def get_ack():
     return random.choice(AL_ACK_QUIPS)
