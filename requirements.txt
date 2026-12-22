@@ -2,3 +2,4 @@ yt-dlp
 python-dotenv
 requests
 websocket-client
+discord.py>=2.6

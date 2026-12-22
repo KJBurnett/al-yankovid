@@ -10,17 +10,17 @@ import signal
 import random
 import subprocess
 import queue
-import uuid
 
+import commands
+import delivery
 import failures
-import version_info
 import video_handler
 import signal_manager
 import personality
 import stats_manager
 from config import BOT_NUMBER, BOT_UUID, LOGS_DIR
 from log_retention import DailyLogHandler
-from transports import YankRequest, SignalReplyContext, UploadRetry, parse_command
+from transports import SignalReplyContext, UploadRetry, UploadTooLargeError, parse_command, service_label
 
 # Ensure logs directory exists
 os.makedirs(LOGS_DIR, exist_ok=True)
@@ -79,12 +79,12 @@ signal.signal(signal.SIGTERM, signal_handler)
 UPLOAD_RETRY_DELAYS_SECONDS = (30, 120, 300)
 
 UPLOAD_RETRYING_MESSAGE = (
-    "I yanked the video, but Signal won't take the upload right now. 🪗 "
+    "I yanked the video, but {service} won't take the upload right now. 🪗 "
     "I saved it and I'll keep trying for the next few minutes. No need to Yank it again!"
 )
 UPLOAD_FAILED_MESSAGE = (
-    "I tried for several minutes and Signal kept rejecting the upload, so something is wrong "
-    "with my Signal upload process, not the video. 🪗💥 I saved it in my archive; once my "
+    "I tried for several minutes and {service} kept rejecting the upload, so something is wrong "
+    "with my {service} upload process, not the video. 🪗💥 I saved it in my archive; once my "
     "upload process is fixed, a Yank will send the saved copy."
 )
 
@@ -142,6 +142,7 @@ def handle_upload_retry(job):
     """Re-send an archived video whose upload failed; reschedule or give up."""
     rounds = len(UPLOAD_RETRY_DELAYS_SECONDS)
     ctx = job.reply_context
+    service_name = service_label(ctx.service)
     success = False
     finished = True
     try:
@@ -163,10 +164,11 @@ def handle_upload_retry(job):
             finished = False
         else:
             _log_yank_failure(job.url, failures.STAGE_UPLOAD, failures.UNKNOWN,
-                              f"signal-cli rejected the upload in all {rounds + 1} rounds (see warnings above)")
-            logger.error("Signal upload process looks broken: every send attempt for this video was "
-                         "rejected. Check the signal-cli errors above and the signal-cli version.")
-            ctx.send(UPLOAD_FAILED_MESSAGE)
+                              f"{service_name} rejected the upload in all {rounds + 1} rounds (see warnings above)")
+            hint = " and the signal-cli version" if ctx.service == "signal" else ""
+            logger.error(f"{service_name} upload process looks broken: every send attempt for this video was "
+                         f"rejected. Check the errors above{hint}.")
+            ctx.send(UPLOAD_FAILED_MESSAGE.format(service=service_name))
             stats_manager.log_failure(job.user_id, ctx.source_id, job.url,
                                       f"{failures.STAGE_UPLOAD}/{failures.UNKNOWN}", service=ctx.service)
     except Exception as e:
@@ -174,6 +176,21 @@ def handle_upload_retry(job):
     finally:
         if finished and job.batch_id is not None:
             _record_batch_result(job.batch_id, job.url, success)
+
+def _send_video(ctx, message, video_path, url, on_encode):
+    """Send the archived video, or a smaller copy that fits this chat. Returns (sent, path sent)."""
+    while True:
+        limit_mb = ctx.upload_limit_mb()
+        path = delivery.get_deliverable(video_path, limit_mb, url=url, on_encode=on_encode)
+        try:
+            return ctx.send(message, [path]), path
+        except UploadTooLargeError as e:
+            # The chat may enforce less than it advertised; ctx then reports a lower limit.
+            if ctx.upload_limit_mb() >= limit_mb:
+                raise video_handler.FileTooLargeError(
+                    f"{ctx.service} refused a file under its {limit_mb:g} MB limit") from e
+            logger.warning(f"{ctx.service} refused {os.path.basename(path)}; "
+                           f"trying again under {ctx.upload_limit_mb():g} MB.")
 
 def handle_video_request(req):
     """Handles a single video archival request."""
@@ -229,22 +246,30 @@ def handle_video_request(req):
             final_message = "\n\n".join(msg_parts)
 
             size_mb = os.path.getsize(video_path) / (1024 * 1024)
-            logger.info(f"Processed {url}; uploading {size_mb:.2f} MB to {ctx.service}.")
-            sent = ctx.send(final_message, [video_path])
+            logger.info(f"Processed {url}; archived {size_mb:.2f} MB, sending to {ctx.service}.")
+
+            def record_archive():
+                stats_manager.log_archive(user_id, ctx.source_id, url, video_path,
+                                          metadata_path=metadata_path, subtitle_path=sub_path,
+                                          service=ctx.service)
+
+            try:
+                sent, sent_path = _send_video(ctx, final_message, video_path, url, notify_heavy_compression)
+            except Exception:
+                record_archive()  # the full version is saved even though nothing was sent
+                raise
             if sent is True:
                 logger.info(f"Upload confirmed for {url}.")
             elif sent is None:
                 logger.info(f"Upload for {url} sent; no delivery confirmation available.")
 
             # 3. Log Stats (also indexes the archive, so a re-Yank only retries the upload)
-            stats_manager.log_archive(user_id, ctx.source_id, url, video_path,
-                                      metadata_path=metadata_path, subtitle_path=sub_path,
-                                      service=ctx.service)
+            record_archive()
             if sent is False:
-                ctx.send(UPLOAD_RETRYING_MESSAGE)
+                ctx.send(UPLOAD_RETRYING_MESSAGE.format(service=service_label(ctx.service)))
                 _schedule_upload_retry(UploadRetry(
                     url=url, user_id=user_id, batch_id=req.batch_id, reply_context=ctx,
-                    message=final_message, video_path=video_path, attempt=1,
+                    message=final_message, video_path=sent_path, attempt=1,
                 ))
                 upload_retry_scheduled = True
             else:
@@ -255,9 +280,14 @@ def handle_video_request(req):
             stats_manager.log_failure(user_id, ctx.source_id, url, "Unknown failure (no video path)",
                                       service=ctx.service)
 
+    except video_handler.TooLongToShrinkError as e:
+        _log_yank_failure(url, failures.STAGE_PROCESSING, "too_long", str(e))
+        ctx.send(e.chat_message(service_label(ctx.service)))
+        stats_manager.log_failure(user_id, ctx.source_id, url, "Too long to shrink", service=ctx.service)
     except video_handler.FileTooLargeError as e:
         _log_yank_failure(url, failures.STAGE_PROCESSING, "too_large", str(e))
-        ctx.send("This video is too massive for Signal! It's bigger than my Accordion collection!")
+        ctx.send(f"This video is too massive for {service_label(ctx.service)}! "
+                 "It's bigger than my Accordion collection!")
         stats_manager.log_failure(user_id, ctx.source_id, url, "File too large", service=ctx.service)
     except video_handler.VideoHandlerError as e:
         # Unsupported URL, metadata or download failure: str(e) is the chat-safe reply.
@@ -325,57 +355,7 @@ def process_incoming_message(line, process):
                         source_id=source_number,
                     )
 
-                    reply = version_info.command_reply(intent[0])
-                    if reply is not None:
-                        ctx.send(reply)
-                        return
-
-                    if intent[0] == 'delete':
-                        url = intent[1]
-                        logger.info(f"Processing delete request: {url}")
-                        stats_manager.delete_archive(url)
-                        ctx.send("Consider it gone! I've scrubbed that video from my digital accordion. 🪗🧹")
-                        return
-
-                    if intent[0] == 'yank':
-                        urls = intent[1]
-                        if len(urls) == 1:
-                            logger.info(f"Queuing video request: {urls[0]}")
-                            request_queue.put(YankRequest(url=urls[0], user_id=user_id, batch_id=None, reply_context=ctx))
-                        else:
-                            batch_id = str(uuid.uuid4())
-                            with batch_state_lock:
-                                batch_state[batch_id] = {
-                                    'total': len(urls),
-                                    'results': [],
-                                    'reply_context': ctx,
-                                    'user_id': user_id,
-                                }
-                            logger.info(f"Queuing batch of {len(urls)} URLs, batch_id={batch_id}")
-                            ctx.send(personality.get_batch_ack(len(urls)))
-                            for url in urls:
-                                logger.info(f"  Queuing batch URL: {url}")
-                                request_queue.put(YankRequest(url=url, user_id=user_id, batch_id=batch_id, reply_context=ctx))
-                        return
-
-                    if intent[0] == 'stats':
-                        stats_msg, top_user = stats_manager.get_formatted_stats()
-                        if top_user and top_user == user_id:
-                            stats_msg += f"\n\n{personality.get_top_user_quip()}"
-                        ctx.send(stats_msg)
-                        return
-
-                    if intent[0] == 'conversational':
-                        ctx.send(personality.get_conversational())
-                        return
-
-                    if intent[0] == 'greeting':
-                        ctx.send(personality.get_greeting())
-                        return
-
-                    if intent[0] == 'sites':
-                        ctx.send(personality.get_sites_quip())
-                        return
+                    commands.dispatch(intent, ctx, request_queue, batch_state, batch_state_lock)
 
     except json.JSONDecodeError:
         pass
@@ -476,6 +456,25 @@ def main():
             logger.error(f"Rocket.Chat startup failed (Signal-only mode continues): {e}", exc_info=True)
             rc_manager = None
 
+    # Start Discord manager if enabled
+    discord_manager = None
+    if _config.DISCORD_ENABLED:
+        try:
+            from discord_manager import DiscordManager
+            discord_manager = DiscordManager(
+                token=_config.DISCORD_BOT_TOKEN,
+                allowed_user_ids=_config.DISCORD_ALLOWED_USER_IDS,
+                message_content=_config.DISCORD_MESSAGE_CONTENT,
+                request_queue=request_queue,
+                shutdown_event=shutdown_event,
+                batch_state=batch_state,
+                batch_state_lock=batch_state_lock,
+            )
+            discord_manager.start()
+        except Exception as e:
+            logger.error(f"Discord startup failed (other chats continue): {e}", exc_info=True)
+            discord_manager = None
+
     logger.info(f"Python {sys.version.split()[0]}; yt-dlp {video_handler._ytdlp_version() or '(version unknown)'} "
                 f"via {video_handler.resolve_ytdlp_cmd()}")
 
@@ -526,6 +525,8 @@ def main():
 
     if rc_manager:
         rc_manager.stop()
+    if discord_manager:
+        discord_manager.stop()
 
     logger.info("Shutdown complete.")
 

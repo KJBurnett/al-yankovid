@@ -39,3 +39,8 @@ ROCKETCHAT_USERNAME = os.getenv('ROCKETCHAT_USERNAME', '')
 ROCKETCHAT_PASSWORD = os.getenv('ROCKETCHAT_PASSWORD', '')
 ROCKETCHAT_BOT_USERNAME = os.getenv('ROCKETCHAT_BOT_USERNAME', 'al-yankovid')
 
+# Discord (optional — set DISCORD_ENABLED=true to activate)
+DISCORD_ENABLED = os.getenv('DISCORD_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+DISCORD_BOT_TOKEN = os.getenv('DISCORD_BOT_TOKEN', '').strip()
+DISCORD_ALLOWED_USER_IDS = os.getenv('DISCORD_ALLOWED_USER_IDS', '')
+DISCORD_MESSAGE_CONTENT = os.getenv('DISCORD_MESSAGE_CONTENT', 'false').lower() in ('1', 'true', 'yes')

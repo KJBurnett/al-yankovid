@@ -15,6 +15,18 @@ class FileTooLargeError(Exception):
     """Raised when the final file size exceeds the upload limit."""
     pass
 
+class TooLongToShrinkError(FileTooLargeError):
+    """Raised when fitting the upload limit would make the video too poor to watch."""
+    def __init__(self, duration_seconds, limit_mb):
+        self.minutes = duration_seconds / 60
+        self.limit_mb = limit_mb
+        super().__init__(f"{self.minutes:.1f} min video is too long to look decent under {limit_mb:g} MB")
+
+    def chat_message(self, service_name):
+        return (f"I yanked it and archived the full version, but it's {self.minutes:.0f} minutes long. "
+                f"Squeezed under {service_name}'s {self.limit_mb:g} MB limit, it'd look like it was filmed "
+                "through an accordion. 🪗 So I'm not sending that one here.")
+
 def safe_subprocess_run(command, **kwargs):
     """Wrapper for subprocess.run that handles encoding safely."""
     # Force text=True if encoding is specified, unless explicitly set otherwise
@@ -274,7 +286,7 @@ def archive_metadata(archive_dir, info, request_service=None):
         "description": description,
         "uploader": info.get("uploader", ""),
         "service": service,  # extractor/platform (YouTube, TikTok, …)
-        "request_service": request_service,  # bot front-end (signal/rocketchat) or None for legacy
+        "request_service": request_service,  # bot front-end (signal/rocketchat/discord) or None for legacy
         "timestamp": info.get("timestamp") or datetime.datetime.now().isoformat(),
         "original_url": info.get("original_url", info.get("webpage_url", ""))
     }
@@ -488,8 +500,12 @@ def update_ytdlp():
 
 def process_video(url, user_id="Unknown", retry=True, progress_callback=None, retry_callback=None,
                   upload_limit_mb=None, service=None):
-    """Main workflow for a video URL."""
-    limit = upload_limit_mb if upload_limit_mb is not None else UPLOAD_LIMIT_MB
+    """Main workflow for a video URL.
+
+    The archived video is shared by every chat, so a chat with a small upload
+    limit does not lower its quality; delivery.py makes smaller copies for those.
+    """
+    limit = max(upload_limit_mb or 0, UPLOAD_LIMIT_MB)
 
     # 1. Check Archive
     archived_path = check_archive(url)

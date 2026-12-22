@@ -11,7 +11,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-    
+
+import delivery_copies
+
 video_handler = None
 
 
@@ -149,7 +151,9 @@ def iter_archive_folders(archive_root):
 
 
 def choose_video_file(folder):
-    mp4_files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
+    copies = {entry["file"] for entry in delivery_copies.list_copies(folder)}
+    mp4_files = sorted(p for p in folder.iterdir()
+                       if p.is_file() and p.suffix.lower() == ".mp4" and p.name not in copies)
     if not mp4_files:
         return None
 
@@ -262,6 +266,8 @@ def repair_entry(folder, video_path, url, apply_changes):
             return "repairable", f"Would replace with {repaired_path.name}"
 
         replace_mode = replace_archived_video(video_path, repaired_path)
+        # Smaller copies were made from the silent video; the bot rebuilds them on demand.
+        delivery_copies.discard_copies(folder)
         if replace_mode == "atomic":
             return "repaired", f"Replaced {video_path.name} via sibling temp swap"
         return "repaired", f"Replaced {video_path.name} via in-place SMB fallback"

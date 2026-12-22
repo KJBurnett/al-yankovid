@@ -20,6 +20,10 @@ services:
       - ROCKETCHAT_USERNAME=${ROCKETCHAT_USERNAME:-}
       - ROCKETCHAT_PASSWORD=${ROCKETCHAT_PASSWORD:-}
       - ROCKETCHAT_BOT_USERNAME=${ROCKETCHAT_BOT_USERNAME:-al-yankovid}
+      - DISCORD_ENABLED=${DISCORD_ENABLED:-false}
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - DISCORD_ALLOWED_USER_IDS=${DISCORD_ALLOWED_USER_IDS:-}
+      - DISCORD_MESSAGE_CONTENT=${DISCORD_MESSAGE_CONTENT:-false}
     volumes:
       # Persistent Signal config/data (must contain signal-cli config if already registered)
       - /mnt/user/appdata/al-yankovid/data:/app/data

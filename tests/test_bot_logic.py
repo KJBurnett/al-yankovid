@@ -158,7 +158,7 @@ def test_upload_failure_retries_in_background_without_new_yank(tmp_env, fake_pro
     bot.handle_video_request(req)
 
     msgs = _messages(fake_process)
-    assert bot.UPLOAD_RETRYING_MESSAGE in msgs
+    assert bot.UPLOAD_RETRYING_MESSAGE.format(service='Signal') in msgs
     assert 'BATCH_DONE' not in fake_process.stdin.getvalue()  # result waits for the retry
     assert len(_FakeTimer.scheduled) == 1
 
@@ -166,7 +166,7 @@ def test_upload_failure_retries_in_background_without_new_yank(tmp_env, fake_pro
     assert delays == list(bot.UPLOAD_RETRY_DELAYS_SECONDS[:2])
     assert len(uploads) == 2 * sig.SEND_MAX_ATTEMPTS + 1  # two failed rounds, then success
     assert all(u['params']['message'] == uploads[0]['params']['message'] for u in uploads)
-    assert bot.UPLOAD_FAILED_MESSAGE not in _messages(fake_process)
+    assert bot.UPLOAD_FAILED_MESSAGE.format(service='Signal') not in _messages(fake_process)
     assert calls == {'archive': 1, 'failure': 0}
     assert '\\u2705 http://x.com' in fake_process.stdin.getvalue()  # ✅ JSON-escaped
 
@@ -183,9 +183,10 @@ def test_upload_failure_gives_up_and_blames_signal_upload(tmp_env, fake_process,
     assert delays == list(bot.UPLOAD_RETRY_DELAYS_SECONDS)
     assert len(uploads) == (rounds + 1) * sig.SEND_MAX_ATTEMPTS
     msgs = _messages(fake_process)
-    assert msgs.count(bot.UPLOAD_RETRYING_MESSAGE) == 1
-    assert msgs.count(bot.UPLOAD_FAILED_MESSAGE) == 1
-    assert 'Signal upload process' in bot.UPLOAD_FAILED_MESSAGE
+    assert msgs.count(bot.UPLOAD_RETRYING_MESSAGE.format(service='Signal')) == 1
+    failed = bot.UPLOAD_FAILED_MESSAGE.format(service='Signal')
+    assert msgs.count(failed) == 1
+    assert 'Signal upload process' in failed
     assert calls == {'archive': 1, 'failure': 1}
     assert '\\u274c http://x.com' in fake_process.stdin.getvalue()  # ❌ JSON-escaped
     assert 'Yank failed: stage=upload' in caplog.text
@@ -568,3 +569,59 @@ def test_group_message_log_omits_chat_text(tmp_env, fake_process, caplog):
     assert 'Group message received. mentioned=False' in caplog.text
     assert 'private family chatter' not in caplog.text
     assert 'BOT_UUID' not in caplog.text
+
+
+def _small_limit_job(monkeypatch, tmp_path, send):
+    """Run one yank for a Discord-like chat whose real limit is lower than it advertises."""
+    import delivery
+    import stats_manager
+    import video_handler
+    from transports import DiscordReplyContext
+
+    bot = importlib.reload(importlib.import_module('bot'))
+    video = tmp_path / 'main.mp4'
+    video.write_bytes(b'v')
+    monkeypatch.setattr(video_handler, 'process_video',
+                        lambda *a, **k: (str(video), 'T', 'D', None, None, 'YouTube', True))
+    archived = []
+    monkeypatch.setattr(stats_manager, 'log_archive', lambda *a, **k: archived.append(a[3]))
+    monkeypatch.setattr(stats_manager, 'log_failure', lambda *a, **k: None)
+    messages = []
+
+    class Manager:
+        def send(self, target, message, attachments=None):
+            messages.append(message)
+            return send(attachments[0]) if attachments else True
+
+    ctx = DiscordReplyContext(Manager(), None, 'discord-1', 'kyler', limit_mb=50, default_limit_mb=20)
+    return bot, delivery, YankRequest('http://x', 'discord-1', None, ctx), str(video), archived, messages
+
+
+def test_refused_upload_is_resent_as_a_smaller_copy(tmp_env, monkeypatch, tmp_path):
+    from transports import UploadTooLargeError
+    sent = []
+
+    def send(path):
+        sent.append(path)
+        if path == 'copy-50':
+            raise UploadTooLargeError()
+        return True
+
+    bot, delivery, req, video, archived, _ = _small_limit_job(monkeypatch, tmp_path, send)
+    monkeypatch.setattr(delivery, 'get_deliverable', lambda path, limit, **k: f'copy-{limit}')
+    bot.handle_video_request(req)
+    assert sent == ['copy-50', 'copy-20']
+    assert archived == [video]
+
+
+def test_video_too_long_for_chat_is_still_archived(tmp_env, monkeypatch, tmp_path):
+    import video_handler
+    bot, delivery, req, video, archived, messages = _small_limit_job(monkeypatch, tmp_path, lambda path: True)
+
+    def too_long(*a, **k):
+        raise video_handler.TooLongToShrinkError(1200, 20)
+
+    monkeypatch.setattr(delivery, 'get_deliverable', too_long)
+    bot.handle_video_request(req)
+    assert archived == [video]
+    assert "Discord's 20 MB limit" in messages[-1]
