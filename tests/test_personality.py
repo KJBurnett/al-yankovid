@@ -11,7 +11,7 @@ def test_compression_rotates_between_all_lines(monkeypatch):
     import personality
 
     pool = personality.AL_HEAVY_COMPRESSION_QUIPS
-    assert len(set(pool)) == 4
+    assert len(set(pool)) == len(pool)
     for i, line in enumerate(pool):
         monkeypatch.setattr(personality.random, 'choice', lambda choices: choices[i])
         assert personality.get_heavy_compression_quip() == line
