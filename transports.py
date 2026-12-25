@@ -5,13 +5,23 @@ from typing import Optional, Any
 import signal_manager
 import config
 
+_SERVICE_LABELS = {"signal": "Signal", "rocketchat": "Rocket.Chat", "discord": "Discord"}
+
+
+def service_label(service):
+    return _SERVICE_LABELS.get(service, service)
+
+
+class UploadTooLargeError(Exception):
+    """Raised by a reply context when the chat refuses a file for its size."""
+
 
 @dataclass
 class YankRequest:
     url: str
     user_id: str
     batch_id: Optional[str]
-    reply_context: Any  # SignalReplyContext | RocketChatReplyContext
+    reply_context: Any  # SignalReplyContext | RocketChatReplyContext | DiscordReplyContext
 
 
 @dataclass
@@ -55,6 +65,27 @@ class RocketChatReplyContext:
 
     def upload_limit_mb(self) -> int:
         return self.manager.max_upload_mb
+
+
+@dataclass
+class DiscordReplyContext:
+    manager: Any  # DiscordManager
+    target: Any     # where replies go: a channel or a /yank interaction
+    user_id: str    # "discord-<id>" (folder/stats key)
+    source_id: str  # Discord username, shown in stats
+    limit_mb: float
+    default_limit_mb: float
+    service: str = "discord"
+
+    def send(self, message, attachments=None):
+        try:
+            return self.manager.send(self.target, message, attachments)
+        except UploadTooLargeError:
+            self.limit_mb = min(self.limit_mb, self.default_limit_mb)
+            raise
+
+    def upload_limit_mb(self) -> float:
+        return self.limit_mb
 
 
 def parse_command(message_text, is_mentioned, is_dm, *, mention_name=None):

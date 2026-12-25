@@ -1,6 +1,6 @@
-# Al YankoVid - Signal Video Bot 🪗🎭
+# Al YankoVid - Video Bot for Signal, Rocket.Chat, and Discord 🪗🎭
 
-A whacky Signal bot that listens for `Yank {url}` commands or `@mentions`, downloads the video using `yt-dlp`, optimizes it for Signal/iOS with `ffmpeg`, and pops it back into the chat with a "Weird Al" inspired quip!
+A whacky chat bot that listens for `Yank {url}` commands or `@mentions`, downloads the video using `yt-dlp`, optimizes it for mobile with `ffmpeg`, and pops it back into the chat with a "Weird Al" inspired quip!
 
 ## Features
 - **Fast Downloading**: Uses `yt-dlp` to pull from almost any site.
@@ -11,9 +11,35 @@ A whacky Signal bot that listens for `Yank {url}` commands or `@mentions`, downl
 - **Resilient**: Auto-restarts if the Signal daemon crashes.
 
 ## Prerequisites
-- **Java 25+**: Required for current `signal-cli` releases (e.g., `v0.14.2`).
+- **Java 25+** (Signal only): Required for current `signal-cli` releases (e.g., `v0.14.2`).
 - **FFmpeg**: Required for video optimization.
 - **Python 3.11+**: For the bot logic.
+
+## Choosing your chats
+
+Each chat has its own switch. Use any combination, with at least one on.
+
+| Chat | Setting | Default | Setup |
+|---|---|---|---|
+| Signal | `SIGNAL_ENABLED` | `true` | [Signal-cli Setup](#4-signal-cli-setup-important) |
+| Rocket.Chat | `ROCKETCHAT_ENABLED` | `false` | [Rocket.Chat](#rocketchat-optional) |
+| Discord | `DISCORD_ENABLED` | `false` | [Discord](#discord-optional) |
+
+With `SIGNAL_ENABLED=false`, Al needs no phone number, Java, or `signal-cli`, so skip setup steps 3 and 4. For example, Discord only:
+
+```bash
+docker run -d --name al-yankovid --restart unless-stopped \
+  -e SIGNAL_ENABLED=false \
+  -e DISCORD_ENABLED=true \
+  -e DISCORD_BOT_TOKEN \
+  -e DISCORD_ALLOWED_USER_IDS=123456789012345678 \
+  -v ./data:/app/data -v ./archive:/app/archive -v ./logs:/app/logs \
+  ghcr.io/kjburnett/al-yankovid:latest
+```
+
+`-e DISCORD_BOT_TOKEN` with no value passes the token from your shell, which keeps it out of the command.
+
+Updating from an older version needs no changes: Signal stays on unless you turn it off.
 
 ## Setup
 
@@ -90,7 +116,7 @@ Simply press **`Ctrl+C`** in the terminal window. This works on Windows, Mac, an
 -   **Manual**: Send `Yank {url}` in a DM or Group where the bot is a member.
 -   **Mention**: Just tag `@Al YankoVid` followed by a `{url}` in a group chat.
 -   **About / version**: Send `about` or `version` in a DM, or use a real bot mention followed by either command in a group. Both aliases show the running version, known Git commit and public build URL, available dependency versions, and [release notes](CHANGELOG.md).
--   **Help**: Send `help` in a DM or after a real bot mention to see the command list. These commands work on Signal and Rocket.Chat.
+-   **Help**: Send `help` in a DM or after a real bot mention to see the command list. These commands work on Signal, Rocket.Chat, and Discord.
 -   **Greetings**: Say "Hi Al" or "How are you Al?" to see his whacky responses!
 
 ## Rocket.Chat (optional)
@@ -140,11 +166,60 @@ Multi-URL batches work the same as on Signal: list several URLs in one message f
 
 `ROCKETCHAT_ENABLED` defaults to `false`. If it is not set (or set to `false`), the RC manager is never started and the bot behaves exactly as before.
 
+## Discord (optional)
+
+Al can run as a Discord bot, alone or alongside Signal and Rocket.Chat.
+
+### 1. Create the Discord app
+
+In the [Developer Portal](https://discord.com/developers/applications):
+
+1. Create an application, open **Bot**, and reset the token to get one. Treat it like a password.
+2. On the same page, turn on **Message Content Intent** if you want `Yank <url>` to work without a mention.
+3. Under **Installation**, enable **User Install** and **Guild Install**. Give User Install the `applications.commands` scope. Give Guild Install `applications.commands` and `bot`, with these permissions: View Channels, Send Messages, Send Messages in Threads, Attach Files.
+4. Open the install link twice: once to add Al to your server, and once to add him to your own account. The second one makes `/yank` work in DMs with friends.
+
+To find your user ID, turn on **Developer Mode** in Discord's advanced settings, then right-click your name and choose **Copy User ID**.
+
+### 2. Set environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DISCORD_ENABLED` | `false` | Turns the Discord bot on |
+| `DISCORD_BOT_TOKEN` | empty | Bot token (never commit it) |
+| `DISCORD_ALLOWED_USER_IDS` | empty | Comma-separated user IDs that may use the bot anywhere, including DMs |
+| `DISCORD_ALLOWED_SERVER_IDS` | empty | Comma-separated server IDs where every member may use the bot, in that server only |
+| `DISCORD_MESSAGE_CONTENT` | `false` | React to `Yank <url>` without a mention. Needs Message Content Intent |
+
+If both ID lists are empty, nobody can use the bot.
+
+Restart the bot and look for `Discord connected as ...` in the log. That line also lists the ID of each server the bot is in. A wrong token or missing intent is logged and stops only the Discord side.
+
+### 3. Use it
+
+| Where | How |
+|---|---|
+| Server | `@al-yankovid <url>`, `/yank <url>`, or `Yank <url>` with message content on |
+| DM with the bot | Just send the URL |
+| DM or group DM with friends | `/yank <url>`; Al never joins the chat or reads its messages |
+
+- Archived videos cannot be deleted from Discord.
+- Discord stops accepting `/yank` replies after 15 minutes. If a job takes longer, Al posts in the channel when he is a member there. In DMs with friends he cannot, but the video is archived, so running `/yank` again is quick.
+
+## Upload limits and smaller copies
+
+The archive always keeps the full-quality video. If it is over a chat's upload limit (20 MB on Discord without boosts), Al makes a smaller copy and sends that instead. The copy is saved in the same folder with its size in the name, such as `clip.18mb.mp4`, listed under `delivery_copies` in `metadata.json`, and reused next time.
+
+Long videos cannot look decent in 20 MB. Past roughly 7 minutes, Al archives the video and says why he is not sending it.
+
 ---
 
 ## Structure
--   `bot.py`: Main entry point and message router (Signal + optional RC).
--   `transports.py`: `YankRequest`, `SignalReplyContext`, `RocketChatReplyContext`, `parse_command`.
+-   `bot.py`: Main entry point and message router (starts whichever chats are enabled).
+-   `transports.py`: `YankRequest`, the per-chat reply contexts, `parse_command`.
+-   `commands.py`: Carries out parsed commands for every chat.
+-   `discord_manager.py`: Discord listener, `/yank` command, and sender.
+-   `delivery.py` / `delivery_copies.py`: Make, record, and reuse smaller copies for low upload limits.
 -   `rocket_chat_manager.py`: Rocket.Chat DDP WebSocket listener and REST sender.
 -   `signal_manager.py`: Handles the Signal JSON-RPC daemon.
 -   `video_handler.py`: Logic for downloading and FFmpeg optimization.

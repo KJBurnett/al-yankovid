@@ -10,7 +10,8 @@ services:
     # Run the container as the host UID/GID to avoid permission issues on UnRAID
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
-      - BOT_NUMBER=${BOT_NUMBER}
+      - SIGNAL_ENABLED=${SIGNAL_ENABLED:-true}
+      - BOT_NUMBER=${BOT_NUMBER:-}
       - SIGNAL_CLI_CONFIG_DIR=/app/data
       - TZ=${TZ:-UTC}
       - PUID=${PUID:-1000}
@@ -20,6 +21,11 @@ services:
       - ROCKETCHAT_USERNAME=${ROCKETCHAT_USERNAME:-}
       - ROCKETCHAT_PASSWORD=${ROCKETCHAT_PASSWORD:-}
       - ROCKETCHAT_BOT_USERNAME=${ROCKETCHAT_BOT_USERNAME:-al-yankovid}
+      - DISCORD_ENABLED=${DISCORD_ENABLED:-false}
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - DISCORD_ALLOWED_USER_IDS=${DISCORD_ALLOWED_USER_IDS:-}
+      - DISCORD_ALLOWED_SERVER_IDS=${DISCORD_ALLOWED_SERVER_IDS:-}
+      - DISCORD_MESSAGE_CONTENT=${DISCORD_MESSAGE_CONTENT:-false}
     volumes:
       # Persistent Signal config/data (must contain signal-cli config if already registered)
       - /mnt/user/appdata/al-yankovid/data:/app/data

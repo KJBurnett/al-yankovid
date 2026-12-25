@@ -33,7 +33,7 @@ AL_QUIPS = [
     "This concludes the portion of the evening where you had to click a link.",
     "Behold! The internet, in leftovers form.",
     "Cue the cinematic magic!",
-    "Streaming questionably to a signal chat near you!",
+    "Streaming questionably to a {service} chat near you!",
     "I've polished the accordion and synced the frames. Here it is!",
     "Another masterpiece, plucked from the digital void!",
     "Hot and ready, like a fresh sourdough pizza!",
@@ -81,7 +81,11 @@ AL_QUIPS = [
     "I didn't even have to use my luck to get this one!",
     "Hold onto your hats, it's Al-certified!",
     "Yanking is a labor of love for me!",
-    "Here it is! Don't forget to tip your server (me, I'm the server)!"
+    "Here it is! Don't forget to tip your server (me, I'm the server)!",
+    "Your video has arrived. Please sign here, here, and on the ferret.",
+    "I watched it first to make sure it was safe. Then twice more, for safety.",
+    "No ferrets were harmed. One was promoted.",
+    "Harvey the hamster has reviewed your video. The ferrets asked him not to.",
 ]
 
 AL_ACK_QUIPS = [
@@ -104,7 +108,7 @@ AL_ACK_QUIPS = [
     "Mixing the secret sauce of parodies and pixels!",
     "Calculating the optimal accordion-to-video ratio... download in progress!",
     "Charging the flux capacitor with pure polka power!",
-    "The digital hamsters are pedaling as fast as they can! Go, boys, go!",
+    "The digital ferrets are pedaling as fast as they can! Go, boys, go!",
     "Scanning for any signs of boringness... Download blocked? Just kidding, it's coming!",
     "Opening the digital tool-belt... where's my wrench? And my rubber chicken?",
     "Preparing the cinematic spatula to flip these frames into your chat!",
@@ -120,7 +124,11 @@ AL_ACK_QUIPS = [
     "Checking the oil on the internet tubes. Seems a bit thin, but we'll make it!",
     "I've got the digital bellows working overtime for this one!",
     "Almost yanked! Just need to tuck in the loose ends.",
-    "Converting boring data into Al-certified gold!"
+    "Converting boring data into Al-certified gold!",
+    "Hang on, I have to move the accordion to get to the computer.",
+    "I told the ferrets it was urgent. They're putting on their little vests.",
+    "The ferrets run the server. I just play accordion.",
+    "The ferrets aren't speaking to each other. Your video may arrive in two halves.",
 ]
 
 AL_ERROR_RESPONSES = [
@@ -128,13 +136,20 @@ AL_ERROR_RESPONSES = [
     "Even my curls are feeling flat after that failure! No video for you.",
     "Accordions and APIs don't always mix. Something went wrong!",
     "I'm feeling a bit UHF-static about this download. It didn't work!",
-    "Dare to be stupid, but that URL was just TOO stupid for me!"
+    "Dare to be stupid, but that URL was just TOO stupid for me!",
+    "I came back with nothing but a hubcap and some questions.",
+    "The ferrets have unionized. No video today.",
+    "I pulled as hard as I could and the internet pulled back.",
+    "The video saw me coming and hid under the porch.",
+    "I dropped it. I'm not going to say where.",
+    "Good news: I found my other sandal. Bad news: that's all I found.",
 ]
 
 AL_SITES_RESPONSES = [
     "I can yank videos from more places than I have Hawaiian shirts! Check it out: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md",
     "Want to know where I get my digital polka fix? Here's the list: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md",
-    "My accordion reaches far and wide! See all the sites I support here: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
+    "My accordion reaches far and wide! See all the sites I support here: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md",
+    "I'm banned from three buffets, but almost no websites: https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md",
 ]
 
 def get_greeting():
@@ -143,8 +158,8 @@ def get_greeting():
 def get_conversational():
     return random.choice(AL_CONVERSATIONAL_RESPONSES)
 
-def get_quip():
-    return random.choice(AL_QUIPS)
+def get_quip(service):
+    return random.choice(AL_QUIPS).format(service=service)
 
 def get_ack():
     return random.choice(AL_ACK_QUIPS)
@@ -213,6 +228,9 @@ AL_HEAVY_COMPRESSION_QUIPS = [
     "This one won’t fit through the mail slot. I’m compressing it.",
     "It won’t fit. FFmpeg, take the legs off the couch!",
     "The file packed for a two-week vacation. I’m getting it down to a carry-on!",
+    "I'm sitting on the suitcase. Somebody get the zipper!",
+    "This video hit the buffet pretty hard. Everybody grab a belt loop and pull!",
+    "Teaching an elephant to use the cat door. One moment.",
 ]
 
 
@@ -243,7 +261,7 @@ AL_BATCH_ACK_QUIPS = [
     "Buckle up! You've got {count} videos in the queue — I'm already warming up the polka!",
     "{count} videos?! It's like Christmas morning at the digital accordion factory!",
     "A batch of {count}?! I'll need a bigger Hawaiian shirt. Starting the party!",
-    "Well slap my spandex! {count} videos coming right up — the hamsters are pedaling!",
+    "Well slap my spandex! {count} videos coming right up — the ferrets are pedaling!",
     "I see {count} URLs and I am NOT afraid. Let's gooo!",
     "{count} whole videos? My curls are bouncing with anticipation!",
 ]

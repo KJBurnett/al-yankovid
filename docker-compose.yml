@@ -13,7 +13,8 @@ services:
       # Logs
       - ./logs:/app/logs
     environment:
-      - BOT_NUMBER=${BOT_NUMBER}
+      - SIGNAL_ENABLED=${SIGNAL_ENABLED:-true}
+      - BOT_NUMBER=${BOT_NUMBER:-}
       - SIGNAL_CLI_CONFIG_DIR=/app/data
       - TZ=America/Los_Angeles  # Set your timezone
       - ROCKETCHAT_ENABLED=${ROCKETCHAT_ENABLED:-false}
@@ -21,6 +22,11 @@ services:
       - ROCKETCHAT_USERNAME=${ROCKETCHAT_USERNAME:-}
       - ROCKETCHAT_PASSWORD=${ROCKETCHAT_PASSWORD:-}
       - ROCKETCHAT_BOT_USERNAME=${ROCKETCHAT_BOT_USERNAME:-al-yankovid}
+      - DISCORD_ENABLED=${DISCORD_ENABLED:-false}
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - DISCORD_ALLOWED_USER_IDS=${DISCORD_ALLOWED_USER_IDS:-}
+      - DISCORD_ALLOWED_SERVER_IDS=${DISCORD_ALLOWED_SERVER_IDS:-}
+      - DISCORD_MESSAGE_CONTENT=${DISCORD_MESSAGE_CONTENT:-false}
     deploy:
       resources:
         limits:

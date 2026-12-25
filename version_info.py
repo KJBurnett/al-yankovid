@@ -1,4 +1,4 @@
-"""Public build information shared by both chat transports."""
+"""Public build information shared by every chat transport."""
 import os
 from pathlib import Path
 import re
@@ -46,9 +46,17 @@ def version_reply():
     return "\n".join(lines)
 
 
-def command_reply(intent):
+def command_reply(intent, service=None):
     if intent == "version":
         return version_reply()
+    if intent == "help" and service == "discord":
+        return (
+            "Al YankoVid commands\n"
+            "/yank <URL> — download a video, in servers or any DM\n"
+            "@mention me with one or more URLs — same thing, in servers I've joined\n"
+            "In servers, @mention me with: stats, sites, about, version, or help.\n"
+            "In my DMs, just send a URL, about, version, or help."
+        )
     if intent == "help":
         return (
             "Al YankoVid commands\n"

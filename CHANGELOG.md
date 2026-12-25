@@ -1,5 +1,18 @@
 # Release notes
 
+## 1.3.0
+
+- Added optional Discord support: mention the bot in a server, message it directly, or use `/yank` in any chat, including DMs with friends. It is off by default and limited to the users and servers you approve.
+- Videos over a chat's upload limit (20 MB on Discord) are now sent as a smaller copy, while the archive keeps the full-quality version. Copies are saved beside the original and reused.
+- Videos too long to look decent at that size are archived, and the bot explains why it did not send them.
+- If a video is archived but sending it fails, the next Yank reuses the archived file.
+- Existing archives are not renamed or converted.
+- The "streaming to a chat near you" quip now names the chat it is posting in.
+- Added 18 new quips, mostly for failed downloads and big files. The hamsters are now ferrets, except Harvey.
+- When a video can't be downloaded, the bot now opens with a joke before giving the reason.
+- Signal is now optional: set `SIGNAL_ENABLED=false` to run only Discord, only Rocket.Chat, or both, with no phone number or `signal-cli`.
+- Existing setups need no changes. Signal stays on unless it is explicitly turned off.
+
 ## 1.2.1
 
 - Image builds now retry the signal-cli version lookup when GitHub refuses it.

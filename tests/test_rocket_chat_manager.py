@@ -624,7 +624,7 @@ def test_yank_via_rc_records_service_rocketchat_in_stats(tmp_env, monkeypatch):
 
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
 
     logged = {}
     def fake_log_archive(uid, src_id, url, fp, metadata_path=None, subtitle_path=None, service=None):
@@ -664,7 +664,7 @@ def test_yank_via_signal_records_service_signal_in_stats(tmp_env, fake_process, 
 
     pers = importlib.import_module('personality')
     monkeypatch.setattr(pers, 'get_ack', lambda: 'ACK')
-    monkeypatch.setattr(pers, 'get_quip', lambda: 'QUIP')
+    monkeypatch.setattr(pers, 'get_quip', lambda service: 'QUIP')
 
     logged = {}
     def fake_log_archive(uid, src_id, url, fp, metadata_path=None, subtitle_path=None, service=None):

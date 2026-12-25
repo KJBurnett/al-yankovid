@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Configuration Variables
+# Signal came first, so setups that predate this setting must keep it: only an explicit "off" disables it.
+SIGNAL_ENABLED = os.getenv('SIGNAL_ENABLED', '').strip().lower() not in ('0', 'false', 'no', 'off')
 BOT_NUMBER = os.getenv('BOT_NUMBER', '+1234567890')
 BOT_UUID = os.getenv('BOT_UUID', '')
 JAVA_HOME = os.getenv('JAVA_HOME', 'C:\\Path\\To\\Java')
@@ -39,3 +41,9 @@ ROCKETCHAT_USERNAME = os.getenv('ROCKETCHAT_USERNAME', '')
 ROCKETCHAT_PASSWORD = os.getenv('ROCKETCHAT_PASSWORD', '')
 ROCKETCHAT_BOT_USERNAME = os.getenv('ROCKETCHAT_BOT_USERNAME', 'al-yankovid')
 
+# Discord (optional — set DISCORD_ENABLED=true to activate)
+DISCORD_ENABLED = os.getenv('DISCORD_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+DISCORD_BOT_TOKEN = os.getenv('DISCORD_BOT_TOKEN', '').strip()
+DISCORD_ALLOWED_USER_IDS = os.getenv('DISCORD_ALLOWED_USER_IDS', '')
+DISCORD_ALLOWED_SERVER_IDS = os.getenv('DISCORD_ALLOWED_SERVER_IDS', '')
+DISCORD_MESSAGE_CONTENT = os.getenv('DISCORD_MESSAGE_CONTENT', 'false').lower() in ('1', 'true', 'yes')

@@ -8,10 +8,8 @@ import os
 
 import requests
 
-import personality
-import stats_manager
-import version_info
-from transports import YankRequest, RocketChatReplyContext, parse_command
+import commands
+from transports import RocketChatReplyContext, parse_command
 
 logger = logging.getLogger("AlYankoVid.RocketChat")
 
@@ -327,59 +325,7 @@ class RocketChatManager:
         )
 
         intent = parse_command(text, is_mentioned, is_dm, mention_name=self.bot_username)
-        reply = version_info.command_reply(intent[0])
-        if reply is not None:
-            ctx.send(reply)
-            return
-
-        if intent[0] == 'ignore':
-            return
-
-        if intent[0] == 'delete':
-            url = intent[1]
-            logger.info(f"RC delete request: {url}")
-            stats_manager.delete_archive(url)
-            ctx.send("Consider it gone! I've scrubbed that video from my digital accordion. 🪗🧹")
-            return
-
-        if intent[0] == 'yank':
-            urls = intent[1]
-            if len(urls) == 1:
-                logger.info(f"RC queuing: {urls[0]}")
-                self._request_queue.put(YankRequest(url=urls[0], user_id=sender_username, batch_id=None, reply_context=ctx))
-            else:
-                batch_id = str(uuid.uuid4())
-                with self._batch_state_lock:
-                    self._batch_state[batch_id] = {
-                        'total': len(urls),
-                        'results': [],
-                        'reply_context': ctx,
-                        'user_id': sender_username,
-                    }
-                logger.info(f"RC queuing batch of {len(urls)}, batch_id={batch_id}")
-                ctx.send(personality.get_batch_ack(len(urls)))
-                for url in urls:
-                    self._request_queue.put(YankRequest(url=url, user_id=sender_username, batch_id=batch_id, reply_context=ctx))
-            return
-
-        if intent[0] == 'stats':
-            stats_msg, top_user = stats_manager.get_formatted_stats()
-            if top_user and top_user == sender_username:
-                stats_msg += f"\n\n{personality.get_top_user_quip()}"
-            ctx.send(stats_msg)
-            return
-
-        if intent[0] == 'conversational':
-            ctx.send(personality.get_conversational())
-            return
-
-        if intent[0] == 'greeting':
-            ctx.send(personality.get_greeting())
-            return
-
-        if intent[0] == 'sites':
-            ctx.send(personality.get_sites_quip())
-            return
+        commands.dispatch(intent, ctx, self._request_queue, self._batch_state, self._batch_state_lock)
 
     # ------------------------------------------------------------------
     # REST helpers

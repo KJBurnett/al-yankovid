@@ -276,3 +276,21 @@ def test_load_or_refresh_candidates_uses_existing_cache(tmp_env, tmp_path, monke
 
     results = tool.load_or_refresh_candidates(archive_root, cache_path)
     assert results == cached
+
+
+def test_choose_video_file_ignores_smaller_copies(tmp_env, tmp_path):
+    tool = importlib.import_module("tools.repair_silent_archives")
+    folder, video_path = _make_archive_entry(tmp_path, "user-1", "2026-03-01-10-00-00", "clip.mp4")
+    (folder / "clip.18mb.mp4").write_bytes(b"small")
+    (folder / "metadata.json").write_text(json.dumps({"delivery_copies": [{"file": "clip.18mb.mp4"}]}))
+    assert tool.choose_video_file(folder) == video_path
+
+
+def test_discard_copies_removes_files_and_keeps_other_metadata(tmp_path):
+    import delivery_copies
+    (tmp_path / "clip.18mb.mp4").write_bytes(b"small")
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"original_url": "http://x", "delivery_copies": [{"file": "clip.18mb.mp4"}]}))
+    assert delivery_copies.discard_copies(str(tmp_path)) == 1
+    assert not (tmp_path / "clip.18mb.mp4").exists()
+    assert json.loads((tmp_path / "metadata.json").read_text()) == {"original_url": "http://x"}
