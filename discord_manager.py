@@ -6,6 +6,7 @@ handlers hand blocking work to a thread to keep the event loop free.
 """
 import asyncio
 import concurrent.futures
+import datetime
 import logging
 import re
 import threading
@@ -15,6 +16,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
+import backlog
 import commands
 from transports import DiscordReplyContext, UploadTooLargeError, parse_command
 
@@ -26,6 +28,7 @@ MAX_MESSAGE_CHARS = 2000
 TEXT_TIMEOUT_SECONDS = 60
 UPLOAD_TIMEOUT_SECONDS = 300
 RECONNECT_DELAYS_SECONDS = (10, 30, 60, 300)
+HEARTBEAT_SECONDS = 30
 
 _ENTITY_TOO_LARGE = 40005
 _EXPIRED_INTERACTION_CODES = (10015, 50027)  # unknown webhook, invalid webhook token
@@ -98,6 +101,10 @@ class DiscordManager:
         self._batch_state_lock = batch_state_lock
         self._client = None
         self._loop = None
+        self._connected = False
+        self._session = 0        # counts fresh sessions; a resumed one is not new
+        self._caught_up = False  # no missed messages left to look for in this session
+        self._catch_up_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -162,6 +169,7 @@ class DiscordManager:
 
         @client.event
         async def setup_hook():
+            self._heartbeat_task = asyncio.create_task(self._heartbeat(client))
             try:
                 await tree.sync()
             except discord.HTTPException as e:
@@ -171,12 +179,103 @@ class DiscordManager:
         async def on_ready():
             servers = ", ".join(f"{g.name} ({g.id})" for g in client.guilds) or "none"
             logger.info(f"Discord connected as {client.user}. Servers: {servers}")
+            await self._catch_up()
+
+        @client.event
+        async def on_disconnect():
+            self._connected = False
+
+        @client.event
+        async def on_resumed():
+            self._connected = True  # Discord has replayed what was missed
 
         @client.event
         async def on_message(message):
             await self._on_message(message)
 
         return client
+
+    # ------------------------------------------------------------------
+    # Catching up after downtime
+    # ------------------------------------------------------------------
+
+    async def _heartbeat(self, client):
+        while not client.is_closed():
+            if self._connected and self._caught_up:
+                await asyncio.to_thread(backlog.store.mark_online, "discord")
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    async def _catch_up(self):
+        """Queue interrupted requests and those sent while offline."""
+        self._connected = True
+        self._caught_up = False
+        self._session += 1
+        session = self._session
+        since = backlog.store.missed_since("discord")
+        async with self._catch_up_lock:
+            by_chat = {}
+            for req in backlog.store.take_interrupted("discord", self._saved_context):
+                by_chat.setdefault(req.reply_context.chat_id, []).append(req)
+            try:
+                if since is not None:
+                    since = datetime.datetime.fromtimestamp(since, datetime.timezone.utc)
+                    for channel in await self._channels_active_since(since):
+                        chat_id = str(channel.id)
+                        await self._collect_missed(channel, since, by_chat.setdefault(chat_id, []))
+                        await self._queue_backlog(by_chat.pop(chat_id))
+                if session == self._session:
+                    self._caught_up = True
+            except Exception as e:
+                logger.error("Could not check Discord for missed messages; trying again at the next "
+                             f"connection: {type(e).__name__}: {e}")
+            finally:
+                for requests in by_chat.values():
+                    await self._queue_backlog(requests)
+
+    async def _queue_backlog(self, requests):
+        await asyncio.to_thread(commands.queue_backlog, requests, self._request_queue,
+                                self._batch_state, self._batch_state_lock)
+
+    def _saved_context(self, entry):
+        # A saved /yank can no longer edit its own reply, so it goes to the channel instead.
+        channel_id = int(entry["chat_id"])
+        channel = self._client.get_channel(channel_id)
+        return DiscordReplyContext(
+            manager=self, target=ChannelTarget(channel_id), user_id=entry["user_id"],
+            source_id=entry["source_id"], limit_mb=self._limit_mb(getattr(channel, "guild", None)),
+            default_limit_mb=DEFAULT_UPLOAD_LIMIT_MB,
+        )
+
+    async def _channels_active_since(self, since):
+        channels = []
+        for guild in self._client.guilds:
+            for channel in [*guild.text_channels, *guild.voice_channels, *guild.stage_channels, *guild.threads]:
+                last_id = channel.last_message_id
+                if last_id and discord.utils.snowflake_time(last_id) > since:
+                    channels.append(channel)
+        # Discord does not list a bot's DMs, but opening one again returns the same channel.
+        for user_id in self._allowed_user_ids:
+            try:
+                channels.append(await self._client.create_dm(discord.Object(user_id)))
+            except (discord.Forbidden, discord.NotFound) as e:
+                logger.info(f"Could not open a DM with Discord user {user_id}: {e}")
+            except discord.HTTPException as e:
+                if e.status >= 500 or e.status == 429:
+                    raise
+                logger.info(f"Could not open a DM with Discord user {user_id}: {e}")
+        return channels
+
+    async def _collect_missed(self, channel, since, collected):
+        """Add the channel's Yank messages sent after since that were not handled yet."""
+        try:
+            async for message in channel.history(after=since, limit=None, oldest_first=True):
+                parsed = self._parse_message(message)
+                if parsed and parsed[0][0] == "yank":
+                    intent, ctx = parsed
+                    collected += backlog.store.accept(ctx, intent[1])
+        except (discord.Forbidden, discord.NotFound):
+            logger.warning(f"Discord did not allow reading missed messages in channel {channel.id}. "
+                           "Give the bot the Read Message History permission there.")
 
     # ------------------------------------------------------------------
     # Incoming
@@ -197,9 +296,16 @@ class DiscordManager:
         text, count = re.subn(pattern, "@Al YankoVid ", message.content)
         return unwrap_links(text).strip(), count > 0
 
-    async def _on_message(self, message):
+    @staticmethod
+    def _limit_mb(guild):
+        if guild is None:
+            return DEFAULT_UPLOAD_LIMIT_MB
+        return max(DEFAULT_UPLOAD_LIMIT_MB, guild.filesize_limit / (1024 * 1024))
+
+    def _parse_message(self, message):
+        """Return (intent, reply context), or None for messages that Al must not react to."""
         if message.author.bot or message.webhook_id:
-            return
+            return None
         text, mentioned = self._normalize(message)
         is_dm = message.guild is None
         intent = parse_command(text, mentioned, is_dm)
@@ -207,18 +313,21 @@ class DiscordManager:
         if not self._is_allowed(message.author.id, None if is_dm else message.guild.id):
             if mentioned or is_dm:
                 logger.info(f"Ignoring Discord user {message.author.id}: neither the user nor the server is allowed.")
-            return
-        if intent[0] == "ignore":
-            return
+            return None
+        if intent[0] == "ignore" or (intent[0] == "delete" and not (mentioned or is_dm)):
+            return None
 
-        limit_mb = DEFAULT_UPLOAD_LIMIT_MB
-        if message.guild is not None:
-            limit_mb = max(limit_mb, message.guild.filesize_limit / (1024 * 1024))
-        ctx = self._context(ChannelTarget(message.channel.id), message.author, limit_mb)
+        ctx = self._context(ChannelTarget(message.channel.id), message.author, self._limit_mb(message.guild))
+        ctx.message_id = str(message.id)
+        return intent, ctx
 
+    async def _on_message(self, message):
+        parsed = self._parse_message(message)
+        if parsed is None:
+            return
+        intent, ctx = parsed
         if intent[0] == "delete":
-            if mentioned or is_dm:
-                await asyncio.to_thread(ctx.send, NO_DELETE_MESSAGE)
+            await asyncio.to_thread(ctx.send, NO_DELETE_MESSAGE)
             return
         await self._dispatch(intent, ctx)
 

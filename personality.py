@@ -282,3 +282,24 @@ def get_batch_ack(count):
 
 def get_batch_complete():
     return random.choice(AL_BATCH_COMPLETE_QUIPS)
+
+AL_BACK_ONLINE_QUIPS = [
+    "I'M ALIVE! The doctors said I'd never accordion again. The doctors were three ferrets in a coat.",
+    "IT'S ALIVE! IT'S ALIIIVE! ...Oh wait, it's me. I'm alive.",
+    "I LIVE! I saw a bright light, walked toward it, and it was the buffet's heat lamp.",
+    "I'M ALIVE! Cancel the funeral, but keep the potato salad.",
+    "Guess who's back from the dead! I haggled with the Grim Reaper and he threw in a waffle iron.",
+    "I'M ALIVE! A ferret tripped over the power cord. He has been promoted to a room without cords.",
+    "I have risen! Mostly because somebody sat on the accordion.",
+    "I'M ALIVE! Harvey the hamster gave me mouth-to-mouth. We will not be discussing it.",
+]
+
+AL_BACKLOG_LINES = [
+    "And look at this, you left something on my doormat. Yanking it now, better late than never:",
+    "While I was in the great beyond, {count} links piled up. Yanking them now, better late than never:",
+]
+
+def get_back_online(urls):
+    """The comeback joke, followed by the URLs that were waiting."""
+    line = AL_BACKLOG_LINES[len(urls) > 1].format(count=len(urls))
+    return "\n".join([random.choice(AL_BACK_ONLINE_QUIPS), "", line, *(f"• {url}" for url in urls)])

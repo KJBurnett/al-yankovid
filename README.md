@@ -119,6 +119,14 @@ Simply press **`Ctrl+C`** in the terminal window. This works on Windows, Mac, an
 -   **Help**: Send `help` in a DM or after a real bot mention to see the command list. These commands work on Signal, Rocket.Chat, and Discord.
 -   **Greetings**: Say "Hi Al" or "How are you Al?" to see his whacky responses!
 
+### After downtime
+When Al comes back online, he looks for Yanks he never finished and for requests people sent while he was away. In each chat that has any, he announces his return with a joke, lists the waiting URLs, and Yanks them. Chats with nothing waiting get no message.
+
+- Only messages that would normally trigger a Yank count. Other links in the chat are left alone.
+- On Rocket.Chat and Discord, the first start with this feature only sets the starting point, so older messages are never Yanked.
+- On Discord, Al needs the **Read Message History** permission, and Discord does not keep `/yank` commands sent while he is offline.
+- This is tracked in `data/backlog.json`.
+
 ## Rocket.Chat (optional)
 
 Al can serve a second front-end protocol — Rocket.Chat — in the same process, using the same archive, stats, and downloader pipeline.
@@ -176,7 +184,7 @@ In the [Developer Portal](https://discord.com/developers/applications):
 
 1. Create an application, open **Bot**, and reset the token to get one. Treat it like a password.
 2. On the same page, turn on **Message Content Intent** if you want `Yank <url>` to work without a mention.
-3. Under **Installation**, enable **User Install** and **Guild Install**. Give User Install the `applications.commands` scope. Give Guild Install `applications.commands` and `bot`, with these permissions: View Channels, Send Messages, Send Messages in Threads, Attach Files.
+3. Under **Installation**, enable **User Install** and **Guild Install**. Give User Install the `applications.commands` scope. Give Guild Install `applications.commands` and `bot`, with these permissions: View Channels, Send Messages, Send Messages in Threads, Attach Files, Read Message History (used to find requests made while Al was offline).
 4. Open the install link twice: once to add Al to your server, and once to add him to your own account. The second one makes `/yank` work in DMs with friends.
 
 To find your user ID, turn on **Developer Mode** in Discord's advanced settings, then right-click your name and choose **Copy User ID**.
@@ -218,6 +226,7 @@ Long videos cannot look decent in 20 MB. Past roughly 7 minutes, Al archives the
 -   `bot.py`: Main entry point and message router (starts whichever chats are enabled).
 -   `transports.py`: `YankRequest`, the per-chat reply contexts, `parse_command`.
 -   `commands.py`: Carries out parsed commands for every chat.
+-   `backlog.py`: Remembers unfinished requests and the time last online, to catch up after downtime.
 -   `discord_manager.py`: Discord listener, `/yank` command, and sender.
 -   `delivery.py` / `delivery_copies.py`: Make, record, and reuse smaller copies for low upload limits.
 -   `rocket_chat_manager.py`: Rocket.Chat DDP WebSocket listener and REST sender.

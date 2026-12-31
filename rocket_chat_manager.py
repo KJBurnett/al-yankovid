@@ -1,3 +1,4 @@
+import datetime
 import json
 import logging
 import mimetypes
@@ -8,10 +9,31 @@ import os
 
 import requests
 
+import backlog
 import commands
 from transports import RocketChatReplyContext, parse_command
 
 logger = logging.getLogger("AlYankoVid.RocketChat")
+
+# Rocket.Chat allows 10 calls per endpoint per minute by default.
+CATCH_UP_ATTEMPTS = 3
+CATCH_UP_RETRY_SECONDS = 60
+
+
+def _iso(timestamp):
+    moment = datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _timestamp(rc_msg):
+    """When a message from the REST API was sent, in epoch seconds."""
+    return datetime.datetime.fromisoformat(rc_msg["ts"].replace("Z", "+00:00")).timestamp()
+
+
+def _is_refusal(error):
+    """True for errors that asking again will not fix."""
+    status = getattr(error.response, "status_code", None)
+    return status is not None and 400 <= status < 500 and status != 429
 
 
 class RocketChatManager:
@@ -30,6 +52,7 @@ class RocketChatManager:
         self._user_id = None   # RC immutable _id of the bot account
         self.max_upload_mb = 100
         self._room_type_cache = {}
+        self._catch_up_lock = threading.Lock()
 
         self._thread = None
 
@@ -188,6 +211,7 @@ class RocketChatManager:
 
         connected_event = threading.Event()
         login_event = threading.Event()
+        caught_up = threading.Event()
         sub_id = str(uuid.uuid4())[:8]
         login_id = str(uuid.uuid4())[:8]
         connect_id = str(uuid.uuid4())[:8]
@@ -206,6 +230,16 @@ class RocketChatManager:
                 return
 
             kind = msg.get("msg")
+
+            if caught_up.is_set():
+                # Any frame, including the keepalive's pong, proves the connection works.
+                backlog.store.mark_online("rocketchat")
+
+            if kind == "ready" and sub_id in (msg.get("subs") or []):
+                # New messages now arrive live, so everything before this point can be fetched.
+                threading.Thread(target=self._catch_up, args=(caught_up,), daemon=True,
+                                 name="rc-catch-up").start()
+                return
 
             if kind == "connected":
                 connected_event.set()
@@ -281,23 +315,95 @@ class RocketChatManager:
         return login_event.is_set()
 
     # ------------------------------------------------------------------
+    # Catching up after downtime
+    # ------------------------------------------------------------------
+
+    def _catch_up(self, caught_up):
+        """Queue interrupted requests and those sent while offline, then set caught_up."""
+        since = backlog.store.missed_since("rocketchat")
+        with self._catch_up_lock:
+            by_room = {}
+            for req in backlog.store.take_interrupted("rocketchat", self._saved_context):
+                by_room.setdefault(req.reply_context.room_id, []).append(req)
+            try:
+                if since is not None:
+                    for room in self._rooms_updated_since(since):
+                        self._collect_missed(room, since, by_room.setdefault(room["_id"], []))
+                        self._queue_backlog(by_room.pop(room["_id"]))
+                caught_up.set()
+            except Exception as e:
+                logger.error(f"Could not check Rocket.Chat for missed messages; "
+                             f"trying again at the next connection: {e}")
+            finally:
+                for room_requests in by_room.values():
+                    self._queue_backlog(room_requests)
+
+    def _queue_backlog(self, yank_requests):
+        commands.queue_backlog(yank_requests, self._request_queue, self._batch_state, self._batch_state_lock)
+
+    def _saved_context(self, entry):
+        return RocketChatReplyContext(manager=self, room_id=entry["chat_id"],
+                                      user_id=entry["user_id"], source_id=entry["source_id"])
+
+    def _patient_get(self, path, params):
+        """GET that waits out rate limits and brief outages. Other refusals raise at once."""
+        for attempt in range(1, CATCH_UP_ATTEMPTS + 1):
+            try:
+                return self._authed_get(path, params=params).json()
+            except requests.RequestException as e:
+                if _is_refusal(e) or attempt == CATCH_UP_ATTEMPTS:
+                    raise
+                logger.info(f"Rocket.Chat catch-up is waiting {CATCH_UP_RETRY_SECONDS}s: {e}")
+                if self._shutdown_event.wait(CATCH_UP_RETRY_SECONDS):
+                    raise
+
+    def _rooms_updated_since(self, since):
+        return self._patient_get("/api/v1/rooms.get", {"updatedSince": _iso(since)}).get("update") or []
+
+    def _collect_missed(self, room, since, collected):
+        """Add the room's Yank messages sent after since that were not handled yet."""
+        try:
+            result = self._patient_get("/api/v1/chat.syncMessages",
+                                       {"roomId": room["_id"], "lastUpdate": _iso(since)}).get("result") or {}
+        except requests.RequestException as e:
+            if not _is_refusal(e):
+                raise
+            logger.warning(f"Rocket.Chat refused the history of room {room['_id']}; skipping it: {e}")
+            return
+
+        # "updated" also lists older messages that were only edited or reacted to.
+        messages = [m for m in result.get("updated") or [] if _timestamp(m) >= since]
+        for rc_msg in sorted(messages, key=_timestamp):
+            parsed = self._parse_message({**rc_msg, "roomType": room.get("t")})
+            if parsed and parsed[0][0] == "yank":
+                intent, ctx = parsed
+                collected += backlog.store.accept(ctx, intent[1])
+
+    # ------------------------------------------------------------------
     # Message handling
     # ------------------------------------------------------------------
 
     def _on_message(self, rc_msg, event_name):
+        parsed = self._parse_message(rc_msg)
+        if parsed:
+            intent, ctx = parsed
+            commands.dispatch(intent, ctx, self._request_queue, self._batch_state, self._batch_state_lock)
+
+    def _parse_message(self, rc_msg):
+        """Return (intent, reply context), or None for messages that are not for the bot to read."""
         sender_id = rc_msg.get("u", {}).get("_id", "")
         sender_username = rc_msg.get("u", {}).get("username", "")
 
         # Ignore own messages and edits by self
         if sender_id == self._user_id:
-            return
+            return None
         if rc_msg.get("editedBy", {}).get("_id") == self._user_id:
-            return
+            return None
 
         rid = rc_msg.get("rid", "")
         text = (rc_msg.get("msg") or "").strip()
         if not text:
-            return
+            return None
 
         # Determine room type: 'd' = DM, 'c' = channel, 'p' = private group.
         # stream-room-messages payloads carry *message* fields and usually omit
@@ -322,10 +428,11 @@ class RocketChatManager:
             room_id=rid,
             user_id=sender_username,
             source_id=sender_id,
+            message_id=rc_msg.get("_id"),
         )
 
         intent = parse_command(text, is_mentioned, is_dm, mention_name=self.bot_username)
-        commands.dispatch(intent, ctx, self._request_queue, self._batch_state, self._batch_state_lock)
+        return intent, ctx
 
     # ------------------------------------------------------------------
     # REST helpers

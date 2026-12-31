@@ -11,6 +11,7 @@ import random
 import subprocess
 import queue
 
+import backlog
 import commands
 import delivery
 import failures
@@ -49,6 +50,9 @@ request_queue = queue.Queue()
 # Batch State Tracking: {batch_id: {total, results, reply_context, user_id}}
 batch_state = {}
 batch_state_lock = threading.Lock()
+
+# Signal requests that arrived while the bot was offline
+signal_backlog = backlog.SignalCollector()
 
 # --- Exception Handling Hooks ---
 def handle_uncaught_exception(exc_type, exc_value, exc_traceback):
@@ -129,6 +133,13 @@ def _record_batch_result(batch_id, url, success):
     logger.info(f"Batch {batch_id} complete, sending summary.")
     reply_context.send(msg)
 
+def _finish_job(job, success):
+    if job.batch_id is not None:
+        _record_batch_result(job.batch_id, job.url, success)
+    # Stopping the bot can also kill the download. Keep that request for the next start.
+    if success or not shutdown_event.is_set():
+        backlog.store.finish(job.job_id)
+
 def _schedule_upload_retry(job):
     """Queue job after its round's delay, so the worker keeps serving other requests meanwhile."""
     delay = UPLOAD_RETRY_DELAYS_SECONDS[job.attempt - 1]
@@ -174,8 +185,8 @@ def handle_upload_retry(job):
     except Exception as e:
         logger.error(f"Upload retry for {job.url} crashed: {failures.redact(str(e))}", exc_info=True)
     finally:
-        if finished and job.batch_id is not None:
-            _record_batch_result(job.batch_id, job.url, success)
+        if finished:
+            _finish_job(job, success)
 
 def _send_video(ctx, message, video_path, url, on_encode):
     """Send the archived video, or a smaller copy that fits this chat. Returns (sent, path sent)."""
@@ -204,6 +215,7 @@ def handle_video_request(req):
     logger.info(f"Processing request for {url} from {user_id}")
     success = False
     upload_retry_scheduled = False
+    backlog.store.mark_started(req.job_id)
 
     # 1. Acknowledge with a whacky ACK quip
     ctx.send(personality.get_ack())
@@ -274,6 +286,7 @@ def handle_video_request(req):
                 _schedule_upload_retry(UploadRetry(
                     url=url, user_id=user_id, batch_id=req.batch_id, reply_context=ctx,
                     message=final_message, video_path=sent_path, attempt=1,
+                    job_id=req.job_id,
                 ))
                 upload_retry_scheduled = True
             else:
@@ -306,9 +319,9 @@ def handle_video_request(req):
         stats_manager.log_failure(user_id, ctx.source_id, url, f"unknown/{failures.UNKNOWN}",
                                   service=ctx.service)
     finally:
-        # A scheduled upload retry records the batch result when it finishes.
-        if req.batch_id is not None and not upload_retry_scheduled:
-            _record_batch_result(req.batch_id, url, success)
+        # A scheduled upload retry finishes the job itself.
+        if not upload_retry_scheduled:
+            _finish_job(req, success)
 
 def process_incoming_message(line, process):
     try:
@@ -358,6 +371,14 @@ def process_incoming_message(line, process):
                         user_id=user_id,
                         source_id=source_number,
                     )
+                    sent_ms = envelope.get('serverReceivedTimestamp') or envelope.get('timestamp')
+                    if envelope.get('timestamp'):
+                        ctx.message_id = f"{user_id}:{envelope['timestamp']}"
+
+                    if intent[0] == 'yank' and sent_ms and sent_ms / 1000 < signal_backlog.connected_at:
+                        logger.info("Holding a Signal request that was sent while offline.")
+                        signal_backlog.add(backlog.store.accept(ctx, intent[1]))
+                        return
 
                     commands.dispatch(intent, ctx, request_queue, batch_state, batch_state_lock)
 
@@ -432,11 +453,26 @@ def monitor_stderr(process, daemon_shutdown):
                     shutdown_event.set()
                     break
 
+def _saved_signal_context(entry, process):
+    kind, _, chat = entry["chat_id"].partition(":")
+    return SignalReplyContext(
+        process=process,
+        group_id=chat if kind == "group" else None,
+        recipient_number=entry["source_id"],
+        user_id=entry["user_id"],
+        source_id=entry["source_id"],
+    )
+
 def run_signal():
     """Keep the Signal daemon running and handle its messages until shutdown."""
     while not shutdown_event.is_set():
         logger.info("Starting Al YankoVid...")
+        signal_backlog.begin_session()
         process = signal_manager.run_signal_daemon()
+        interrupted = backlog.store.take_interrupted(
+            "signal", lambda entry: _saved_signal_context(entry, process))
+        if interrupted:
+            signal_backlog.add(interrupted)
 
         daemon_shutdown = threading.Event()
 
@@ -461,6 +497,9 @@ def run_signal():
                     logger.error("Signal daemon process terminated.")
                     daemon_shutdown.set()
                     break
+                missed = signal_backlog.take_ready()
+                if missed:
+                    commands.queue_backlog(missed, request_queue, batch_state, batch_state_lock)
                 time.sleep(0.1)
 
         except KeyboardInterrupt:

@@ -20,6 +20,14 @@ def _make_completed(stdout='', stderr='', returncode=0):
     return Completed(stdout, stderr, returncode)
 
 
+@pytest.fixture(autouse=True)
+def backlog_store(tmp_path, monkeypatch):
+    import backlog
+    store = backlog.BacklogStore(str(tmp_path / 'backlog.json'))
+    monkeypatch.setattr(backlog, 'store', store)
+    return store
+
+
 @pytest.fixture
 def tmp_env(tmp_path, monkeypatch):
     import config

@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.4.0
+
+- Al now catches up after being offline. In each chat with unanswered Yanks, he announces he's alive with a joke, lists the waiting URLs, and Yanks them. Chats with nothing waiting get no message.
+- This covers Yanks cut off by a restart and requests sent while he was away, on Signal, Rocket.Chat, and Discord.
+- On Discord, give Al the Read Message History permission so he can find missed requests in servers.
+
 ## 1.3.0
 
 - Added optional Discord support: mention the bot in a server, message it directly, or use `/yank` in any chat, including DMs with friends. It is off by default and limited to the users and servers you approve.

@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import logging
 import queue
 import threading
@@ -15,6 +16,7 @@ BOT_ID, USER_ID, STRANGER_ID, CHANNEL_ID = 999, 42, 13, 7
 SERVER_ID, OPEN_SERVER_ID = 100, 200
 URL = "https://example.com/v"
 MB = 1024 * 1024
+_message_ids = itertools.count(1)
 
 
 @pytest.fixture
@@ -41,6 +43,7 @@ def make_message(content, author_id=USER_ID, in_server=True, limit_mb=10, bot=Fa
     guild = SimpleNamespace(id=server_id, filesize_limit=limit_mb * MB,
                             self_role=SimpleNamespace(mention="<@&555>")) if in_server else None
     return SimpleNamespace(content=content, guild=guild, webhook_id=None,
+                           id=next(_message_ids),
                            author=SimpleNamespace(id=author_id, name="kyler", bot=bot),
                            channel=SimpleNamespace(id=CHANNEL_ID))
 

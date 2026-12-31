@@ -22,6 +22,7 @@ class YankRequest:
     user_id: str
     batch_id: Optional[str]
     reply_context: Any  # SignalReplyContext | RocketChatReplyContext | DiscordReplyContext
+    job_id: Optional[str] = None  # key in backlog.store
 
 
 @dataclass
@@ -34,6 +35,7 @@ class UploadRetry:
     message: str
     video_path: str
     attempt: int  # 1-based round of delayed retries
+    job_id: Optional[str] = None
 
 
 @dataclass
@@ -44,6 +46,11 @@ class SignalReplyContext:
     user_id: str
     source_id: str
     service: str = "signal"
+    message_id: Optional[str] = None
+
+    @property
+    def chat_id(self) -> str:
+        return f"group:{self.group_id}" if self.group_id else f"user:{self.user_id}"
 
     def send(self, message, attachments=None):
         return signal_manager.send_message(self.process, self.group_id, self.user_id, message, attachments)
@@ -59,6 +66,11 @@ class RocketChatReplyContext:
     user_id: str    # RC username (folder/stats key)
     source_id: str  # RC immutable _id
     service: str = "rocketchat"
+    message_id: Optional[str] = None
+
+    @property
+    def chat_id(self) -> str:
+        return self.room_id
 
     def send(self, message, attachments=None):
         return self.manager.send(self.room_id, message, attachments)
@@ -76,6 +88,11 @@ class DiscordReplyContext:
     limit_mb: float
     default_limit_mb: float
     service: str = "discord"
+    message_id: Optional[str] = None
+
+    @property
+    def chat_id(self) -> str:
+        return str(self.target.channel_id)
 
     def send(self, message, attachments=None):
         try:
