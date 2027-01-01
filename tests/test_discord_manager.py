@@ -207,3 +207,15 @@ def test_yank_command_works_in_servers_and_private_chats():
     data = asyncio.run(payload())
     assert sorted(data["contexts"]) == [0, 1, 2]
     assert sorted(data["integration_types"]) == [0, 1]
+
+
+@pytest.mark.parametrize("command", ["about", "version"])
+def test_mentioned_version_aliases_reply_in_discord(manager, monkeypatch, command):
+    monkeypatch.setattr("version_info.version_reply", lambda: "Al YankoVid test build")
+    run(manager, manager._on_message(make_message(f"<@{BOT_ID}> {command}")))
+    assert manager.channel.send.call_args.args[0] == "Al YankoVid test build"
+    assert manager._request_queue.empty()
+
+    manager.channel.send.reset_mock()
+    run(manager, manager._on_message(make_message(command)))
+    manager.channel.send.assert_not_called()

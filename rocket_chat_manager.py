@@ -38,8 +38,8 @@ class RocketChatManager:
     # ------------------------------------------------------------------
 
     def start(self):
-        self._login()
-        self._fetch_max_upload()
+        # Rocket.Chat is optional: a temporary outage at startup must neither
+        # block the other transports nor permanently disable inbound messages.
         self._thread = threading.Thread(target=self._ws_loop, daemon=True, name="rc-ws-loop")
         self._thread.start()
 
@@ -142,40 +142,42 @@ class RocketChatManager:
 
     def _ws_loop(self):
         attempt = 0
+        needs_login = not (self._auth_token and self._user_id)
+        needs_settings = needs_login
         while not self._shutdown_event.is_set():
+            subscribed = False
             session_start = time.monotonic()
-            logged_in = False
             try:
-                logged_in = self._run_ws_session()
+                if needs_login:
+                    self._login()
+                    if needs_settings:
+                        self._fetch_max_upload()
+                        needs_settings = False
+                if self._shutdown_event.is_set():
+                    break
+                session_start = time.monotonic()
+                subscribed = self._run_ws_session()
             except Exception as e:
-                logger.warning(f"RC WebSocket error: {e}")
+                # Do not log request bodies or server error details, which can
+                # include authentication or private message data.
+                logger.warning("RC connection attempt failed (%s)", type(e).__name__)
 
             if self._shutdown_event.is_set():
                 break
 
-            # run_forever() returns *normally* on connection-refused, DNS
-            # failure, clean server close, and WS login rejection — so backoff
-            # must be applied here, not only in the except branch, or we spin a
-            # hot reconnect loop. Only reset backoff after a session that stayed
-            # logged in for a while (a genuinely healthy connection).
+            # A REST failure, failed DDP login/subscription, or normal close
+            # all need backoff; do not send a resume token before REST login.
+            # Re-login before the next session after any unsuccessful handshake.
+            needs_login = not subscribed
             connected_seconds = time.monotonic() - session_start
-            if logged_in and connected_seconds >= 30:
+            if subscribed and connected_seconds >= 30:
                 attempt = 0
             else:
-                attempt = min(attempt + 1, 6)  # cap so delay tops out at 60s
-
-            # A failed WS login usually means the resume token is stale; refresh
-            # it via REST before the next attempt (the WS path never does this
-            # on its own, unlike _authed_get/_authed_post).
-            if not logged_in:
-                try:
-                    self._login()
-                except Exception as e:
-                    logger.warning(f"RC re-login during reconnect failed: {e}")
+                attempt = min(attempt + 1, 6)
 
             delay = min(60, 2 ** attempt)
             logger.info(
-                f"RC WebSocket session ended (logged_in={logged_in}, "
+                f"RC connection ended (subscribed={subscribed}, "
                 f"up={connected_seconds:.0f}s). Reconnecting in {delay}s (attempt {attempt})"
             )
             self._shutdown_event.wait(delay)
@@ -186,17 +188,25 @@ class RocketChatManager:
         ws_url = self._base_url.replace("https://", "wss://").replace("http://", "ws://") + "/websocket"
         logger.info(f"Connecting RC WebSocket: {ws_url}")
 
-        connected_event = threading.Event()
-        login_event = threading.Event()
+        ready_event = threading.Event()
         sub_id = str(uuid.uuid4())[:8]
         login_id = str(uuid.uuid4())[:8]
-        connect_id = str(uuid.uuid4())[:8]
-        msg_counter = [0]
+        handshake_timer = None
 
         def _send(ws, payload):
             ws.send(json.dumps(payload))
 
         def on_open(ws):
+            nonlocal handshake_timer
+
+            def handshake_timeout():
+                if not ready_event.is_set():
+                    logger.warning("RC WebSocket subscription did not become ready")
+                    ws.close()
+
+            handshake_timer = threading.Timer(30, handshake_timeout)
+            handshake_timer.daemon = True
+            handshake_timer.start()
             _send(ws, {"msg": "connect", "version": "1", "support": ["1", "pre2", "pre1"]})
 
         def on_message(ws, raw):
@@ -208,7 +218,6 @@ class RocketChatManager:
             kind = msg.get("msg")
 
             if kind == "connected":
-                connected_event.set()
                 _send(ws, {
                     "msg": "method",
                     "method": "login",
@@ -219,10 +228,9 @@ class RocketChatManager:
 
             if kind == "result" and msg.get("id") == login_id:
                 if "error" in msg:
-                    logger.error(f"RC WS login failed: {msg['error']}")
+                    logger.error("RC WS login rejected")
                     ws.close()
                     return
-                login_event.set()
                 _send(ws, {
                     "msg": "sub",
                     "id": sub_id,
@@ -231,8 +239,24 @@ class RocketChatManager:
                 })
                 return
 
+            if kind == "ready" and sub_id in msg.get("subs", []):
+                ready_event.set()
+                if handshake_timer is not None:
+                    handshake_timer.cancel()
+                logger.info("RC message subscription ready")
+                return
+
+            if (kind == "nosub" and msg.get("id") == sub_id) or kind == "failed":
+                ready_event.clear()
+                logger.warning("RC message subscription or connection rejected")
+                ws.close()
+                return
+
             if kind == "ping":
-                _send(ws, {"msg": "pong"})
+                pong = {"msg": "pong"}
+                if "id" in msg:
+                    pong["id"] = msg["id"]
+                _send(ws, pong)
                 return
 
             if kind == "changed" and msg.get("collection") == "stream-room-messages":
@@ -277,8 +301,10 @@ class RocketChatManager:
             ws.run_forever()
         finally:
             ping_stop.set()
+            if handshake_timer is not None:
+                handshake_timer.cancel()
 
-        return login_event.is_set()
+        return ready_event.is_set()
 
     # ------------------------------------------------------------------
     # Message handling
