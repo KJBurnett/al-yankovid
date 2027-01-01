@@ -723,3 +723,156 @@ def test_message_log_omits_chat_text(tmp_env, monkeypatch, caplog):
         mgr._on_message(_rc_msg("u1", "alice", "room1", "private family chatter"), "event")
     assert 'RC message from alice' in caplog.text
     assert 'private family chatter' not in caplog.text
+
+
+@pytest.mark.parametrize("command", ["about", "version"])
+def test_background_start_recovers_initial_login_timeout_and_receives_mention(
+    command, tmp_env, monkeypatch
+):
+    """Exercise the actual startup, DDP subscription and user command entry path."""
+    import requests
+    import websocket
+    import version_info
+    from rocket_chat_manager import RocketChatManager
+
+    login_attempts = []
+    delays = []
+    replies = []
+    shutdown = threading.Event()
+    mgr = RocketChatManager(
+        "https://chat.example.com", "al-yankovid", "dummy-secret",
+        "al-yankovid", queue.Queue(), shutdown, {}, threading.Lock(),
+    )
+    monkeypatch.setattr(version_info, "version_reply", lambda: "Al YankoVid test build")
+    monkeypatch.setattr(shutdown, "wait", lambda delay: delays.append(delay))
+
+    class Resp:
+        status_code = 200
+        def __init__(self, payload):
+            self.payload = payload
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return self.payload
+
+    def post(url, **kwargs):
+        if url.endswith("/login"):
+            login_attempts.append(url)
+            if len(login_attempts) <= 2:
+                raise requests.exceptions.ReadTimeout()
+            return Resp({"data": {"authToken": "tok123", "userId": "bot_uid"}})
+        assert url.endswith("/chat.postMessage")
+        replies.append(kwargs["json"])
+        return Resp({"success": True})
+
+    def get(url, **kwargs):
+        if "settings.public" in url:
+            return Resp({"settings": [{"_id": "FileUpload_MaxFileSize", "value": 104857600}]})
+        assert "rooms.info" in url
+        return Resp({"room": {"t": "p"}})
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", get)
+
+    class FakeWebSocketApp:
+        def __init__(self, url, **callbacks):
+            assert len(login_attempts) == 3  # never attempt DDP without authentication
+            self.callbacks = callbacks
+            self.sent = []
+        def send(self, raw):
+            self.sent.append(json.loads(raw))
+        def close(self):
+            shutdown.set()
+        def run_forever(self):
+            receive = self.callbacks["on_message"]
+            self.callbacks["on_open"](self)
+            receive(self, json.dumps({"msg": "connected"}))
+            login = self.sent[-1]
+            assert login["params"] == [{"resume": "tok123"}]
+            receive(self, json.dumps({"msg": "result", "id": login["id"], "result": {}}))
+            sub = self.sent[-1]
+            assert sub["name"] == "stream-room-messages"
+            assert sub["params"] == ["__my_messages__", False]
+            receive(self, json.dumps({"msg": "ready", "subs": [sub["id"]]}))
+            receive(self, json.dumps({"msg": "changed",
+                "collection": "stream-room-messages",
+                "fields": {"eventName": "private_room", "args": [{
+                    "u": {"_id": "alice_uid", "username": "alice"},
+                    "rid": "private_room",
+                    "msg": f"@al-yankovid {command}",
+                    "mentions": [{"_id": "bot_uid", "username": "al-yankovid"}],
+                }]}}))
+            shutdown.set()
+
+    monkeypatch.setattr(websocket, "WebSocketApp", FakeWebSocketApp)
+    mgr.start()
+    mgr._thread.join(timeout=3)
+    assert not mgr._thread.is_alive()
+    assert delays == [2, 4]
+    assert replies == [{"roomId": "private_room", "text": "Al YankoVid test build"}]
+    assert mgr._request_queue.empty()
+
+
+def test_start_returns_before_rest_login_finishes(tmp_env, monkeypatch):
+    from rocket_chat_manager import RocketChatManager
+
+    entered = threading.Event()
+    release = threading.Event()
+    started = threading.Event()
+    shutdown = threading.Event()
+    mgr = RocketChatManager("https://chat.example.com", "bot", "dummy",
+                            "bot", queue.Queue(), shutdown, {}, threading.Lock())
+
+    def delayed_login():
+        entered.set()
+        release.wait(timeout=5)
+        shutdown.set()
+
+    monkeypatch.setattr(mgr, "_login", delayed_login)
+    monkeypatch.setattr(mgr, "_fetch_max_upload", lambda: None)
+    caller = threading.Thread(target=lambda: (mgr.start(), started.set()))
+    caller.start()
+    try:
+        assert entered.wait(timeout=1)
+        assert started.wait(timeout=1), "Rocket.Chat login blocked start()"
+    finally:
+        release.set()
+        caller.join(timeout=3)
+        if mgr._thread:
+            mgr._thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("status", ["ready", "nosub", "ready_then_nosub"])
+def test_ddp_session_requires_ready_subscription(status, tmp_env, monkeypatch):
+    import websocket
+    from rocket_chat_manager import RocketChatManager
+
+    mgr = RocketChatManager("https://chat.example.com", "bot", "dummy",
+                            "bot", queue.Queue(), threading.Event(), {}, threading.Lock())
+    mgr._auth_token = "dummy"
+
+    class FakeWebSocketApp:
+        def __init__(self, url, **callbacks):
+            self.callbacks = callbacks
+            self.sent = []
+            self.closed = False
+        def send(self, raw):
+            self.sent.append(json.loads(raw))
+        def close(self):
+            self.closed = True
+        def run_forever(self):
+            receive = self.callbacks["on_message"]
+            self.callbacks["on_open"](self)
+            receive(self, json.dumps({"msg": "connected"}))
+            login = self.sent[-1]
+            receive(self, json.dumps({"msg": "result", "id": login["id"], "result": {}}))
+            sub = self.sent[-1]
+            if status in ("ready", "ready_then_nosub"):
+                receive(self, json.dumps({"msg": "ready", "subs": [sub["id"]]}))
+            if status in ("nosub", "ready_then_nosub"):
+                receive(self, json.dumps({"msg": "nosub", "id": sub["id"],
+                                          "error": {"reason": "permission denied"}}))
+                assert self.closed
+
+    monkeypatch.setattr(websocket, "WebSocketApp", FakeWebSocketApp)
+    assert mgr._run_ws_session() is (status == "ready")

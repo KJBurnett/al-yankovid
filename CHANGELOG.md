@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.3.1
+
+- Rocket.Chat connects in the background and retries temporary startup failures instead of remaining offline until the next container restart.
+- Rejected or stalled Rocket.Chat message subscriptions reconnect automatically, with a bounded retry delay.
+- Added regression coverage for Rocket.Chat and Discord about/version mentions.
+
 ## 1.3.0
 
 - Added optional Discord support: mention the bot in a server, message it directly, or use `/yank` in any chat, including DMs with friends. It is off by default and limited to the users and servers you approve.
